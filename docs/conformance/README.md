@@ -1,0 +1,68 @@
+# Behavioral scope
+
+The simulator implements selected TPM 2.0 behavior for Go tests. Its [command index](../tcg/commands.md) follows [TCG TPM Library Part 3 v185](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf). The 92 platform commands cover the mandatory names in [PC Client 1.06, Table 12](https://medias.cdn.trustedcomputinggroup.org/production/PC_Client_Specific_Platform_TPM_Profile_for_TPM_2p0_Version_1p06_pub_dfe1482304.pdf#page=34). Profiles, the reported revision property, and the document revision used for navigation have distinct purposes.
+
+The [parity table](parity.md) lists one executable case per command and distinguishes local checks, direct comparisons and observed differences. The entry count is a discovery measurement. Full parameter coverage, conditional profile support, physical firmware behavior and certification remain outside that claim.
+
+| Area | Scope |
+|---|---|
+| Enrollment | 24 commands. Passwords and unsalted policy or trial sessions. Historical signer Name and nonce behavior. |
+| Platform | Adds measured boot, HMAC and protected sessions, hierarchy controls, typed NV, contexts, persistence, signed session auditing and selected migration operations. |
+| Refusals | A short command buffer returns COMMAND_SIZE. An oversized NV_Write returns VALUE. Reference cases have returned INSUFFICIENT and SIZE respectively. |
+| Device model | Locality zero, whole-bank allocation with SHA-256 retained, in-place STATE resume, immediate NV updates, simulated timing and lockout. No physical-presence signal, wear or firmware upgrade. |
+| Keys and migration | Issued EK certificates use RSA-2048 or P-256. Tested migration uses a P-256 signing child, RSA-2048 storage parent, SHA-256, AES-128-CFB outer protection and NULL inner wrapper. General migration templates, private LoadExternal and XOR protection are outside this scope. |
+| Persistence | Images, saved contexts and ordinary wrapped blobs are simulator-specific. Enrollment can read older plaintext test blobs. Treat all images as confidential. |
+
+## Interpreting a result
+
+* The [architecture baseline](../architecture/README.md#tcg) follows TCG command processing. [Part 3 §5.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=30) distinguishes a forbidden session area (AUTH_CONTEXT) from an unknown command tag (BAD_TAG). For an allowed sessions tag, the minimum authorization area is nine bytes. Both profiles reject a shorter area with AUTHSIZE (0x144). The Microsoft engine returns SIZE (0x095) for the zero-length case. See the [framing checks](../../tpmsim/conformance/session_area_test.go).
+* [Measurement and credential rules](../architecture/README.md#when-the-reply-uses-a-different-credential) govern which state a successful response describes. [Saved contexts](../architecture/README.md#which-resource-does-contextload-restore) include public-only keys and hash, HMAC and event sequences.
+* The enrollment profile draws response nonces after the action for compatibility. A failed draw can follow an observable effect. The platform profile draws them before the action. See [the paired failure tests](../../tpmsim/conformance/trace_test.go) and [Part 1 §36.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=265).
+* Platform supports protected GetTestResult and PolicyGetDigest responses, protected PolicyPCR input and both directions for StartAuthSession and PolicySecret. [The reference tests](../../refsim/command_sessions_test.go) check acceptance and response authentication. Empty first buffers exercise framing only. PolicySecret does not issue reusable tickets for negative expiration. Platform PolicyTicket can redeem tickets issued by PolicySigned.
+* [State files](../../tpmsim/state_file.go) are host snapshots. The device makes changes visible in memory at command completion. A successful Close with a configured path publishes the host file. Do not infer persistence across process loss from a successful NV write.
+* For signatures without a scheme hash, consult [v185 errata §§2.6–2.7](https://cdn.trustedcomputinggroup.org/production/Eratta_Trusted_Platform_Module_2_0_Library_Version_185_pub_17260f83c0.pdf#page=7) before extending Quote or NV_Certify. The current signing profile uses a scheme hash.
+
+## Policy, hierarchy and migration comparisons
+
+* In [measured unsealing](../../refsim/reauth_test.go), the caller combines endorsement authorization with a SHA-256 PCR 7 assertion. It unseals a fixture, prepares the same policy again and extends PCR 7. The next unseal must fail with `PCR_CHANGED`.
+* The [owner approval test](../../refsim/owner_policy_test.go) checks the signing authority, verification ticket, approved digest and actual persistence of a key. Reusing the policy session requires a fresh approval. The [NV test](../../refsim/lockout_test.go) rotates the index credential and compares failure counts through lockout and administrative reset. [Recovery over time](../architecture/README.md#which-credential-is-locked) is tested locally. Enrollment retains its original fixed countdown. When an older platform image records lockout with a zero failure count, the loader restores the threshold and uses the remaining ordinary interval, or a full interval if none was recorded.
+* The [migration test](../../refsim/migration_test.go) runs within each device and in both directions between tpmsim and each reference. The sender loads the receiver's RSA public area, binds the destination Name with `PolicyDuplicationSelect` and rejects the wrong parent. The receiver rejects a damaged duplicate, then imports the intact one. The test checks the original public Name and verifies a signature on the host. This evidence covers only the migration profile above.
+
+### PolicyTemplate ordering
+
+[TCG Part 3 §23.21](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=258) makes the Name hash and template restrictions mutually exclusive. In a fresh SHA-256 policy session, tpmsim and Microsoft return `TPM_RC_CPHASH` for `PolicyNameHash → PolicyTemplate` and preserve the digest. The tested swtpm 0.10.2 with libtpms 0.10.3 accepts the second command and extends the digest. All three reject the reverse order. The [comparison](../../refsim/restrictions_test.go) checks both outcomes explicitly. This observation is specific to the tested builds.
+
+## Lifecycle comparisons
+
+The [startup test](../../refsim/lifecycle_test.go) extends SHA-256 PCRs 7 and 16 and saves a policy session plus two primary objects. It reads Clock and PCRs again after each transition. The Microsoft wrapper provides only the reset pair. The [swtpm runner](../../refsim/swtpm_test.go) starts a separate process on the same state directory for each power-up. tpmsim uses a single open platform instance.
+
+| Shutdown → Startup | Saved contexts that load | Platform PCR counter | Microsoft | swtpm 0.10.2 here |
+|---|---|---|---|---|
+| CLEAR → CLEAR (reset) | None | 23 → 21 | 23 → 21 | 21 → 20 |
+| STATE → CLEAR (restart) | Policy and ordinary object | 23 → 44 | Untested | 21 → 41 |
+| STATE → STATE (resume) | Policy and both objects | 23 → 28 | Untested | 21 → 25 |
+
+The [PCR test](../../refsim/pcr_state_test.go) separates digest bytes from counter behavior. Our profile starts at 21 and counts PCR 16. The tested libtpms profile starts at 20 and changes PCR 16 without counting it. [Part 1 §14.9](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf) allows profile-specific exceptions. On resume all 16 saved PCRs escape rebuilding. The remaining tracked registers add five or four updates respectively. A host [checkpoint](../../tpmsim/conformance/state_path_test.go) only carries persistent data. Its tests cover visibility, failed publication, retry and corruption. Device power loss and filesystem durability are outside those tests.
+
+## Credential and capability behavior
+
+- When a policy requires the protected credential, PolicyPassword and PolicyAuthValue observe ordinary lockout. [The control cases](../../refsim/protected_policy_lockout_test.go) cover policies without a credential and indices exempt from DA protection.
+- [Object creation and rotation](../../refsim/object_auth_size_test.go) and [NV definition and rotation](../../tpmsim/nv_auth_normalization_test.go) first check the 64-byte wire limit on parameter 1. They then trim trailing zeros and check the remaining length against the index's Name algorithm. For SHA-256, 32 bytes followed by 32 zeros fit. One more padding byte exceeds the wire limit.
+- [Direct passwords and PolicyPassword](../../refsim/protected_policy_lockout_test.go) ignore trailing zeros on both sides of the comparison. Leading and interior zeros remain significant. An oversized session credential returns SIZE at the offending session without counting a failed password attempt. Earlier images load without rewriting stored credentials.
+- In the platform profile, [TPM_PT_PERMANENT](../../refsim/permanent_flags_test.go) reports disableClear in bit 8 and inLockout in bit 9. [NV inventory](../../refsim/variable_nv_inventory_test.go) counts a counter as soon as it is defined.
+- [Password sessions](../../refsim/command_boundaries_test.go) require an empty nonce. A nonempty nonce through 64 bytes returns NONCE. A longer nonce fails decoding with SIZE. Both errors identify the session. This field is separate from the nonceTPM parameter of [PolicySecret](../../tpmsim/conformance/policy_secret_test.go).
+- [Policy commands](../../refsim/command_boundaries_test.go) and [GetCapability](../../refsim/capability_parameter_end_test.go) reject extra parameter bytes in a correctly framed request with SIZE. A mismatched frame length still reaches the local COMMAND_SIZE check before the action.
+
+## NV state and saved images
+
+Both profiles reject WRITTEN, READLOCKED and WRITELOCKED in parameter 2 of NV_DefineSpace. The TPM sets these bits through writes and lock commands. [Restore](../../tpmsim/state_image.go) returns `ErrState` if an image's internal written flag disagrees with its public WRITTEN bit.
+
+[The lifetime tests](../../tpmsim/nv_lifetime_test.go) cover an owner index created at the former handle of a provisioned endorsement key (EK) certificate. Clear removes the replacement, even after save and reopen. Images now record how each area was created. For older v2–v4 images without this field, restore checks the handle, certificate template and original certificate bytes while preserving the public Name. An exact copy at the same handle is indistinguishable from the original in those older images.
+
+## NV handle visibility
+
+[The handle comparison](../../refsim/nv_visibility_test.go) defines an owner index, disables the owner hierarchy, then re-enables it using platform authority. The platform profile hides the handle from enumeration while the hierarchy is disabled. Microsoft and swtpm still list it. All three keep the number of defined indices unchanged. Enumeration alone does not establish access to the data. Use the public command result to determine access.
+
+## Test evidence
+
+The accompanying Go tests use synthetic fixtures. The optional [reference suite](../../refsim/README.md) checks enrollment and selected platform behavior directly against the Microsoft engine. It asserts each profile's three command counts independently, compares the rest of the fixed properties, and pins the differing full response codes for the short frame, empty session area, vendor command and oversized write. A separate integration suite compared 32 client sequences with swtpm 0.10.2 and Microsoft via go-tpm-tools v0.4.11. The tests observed 776 exchanges per engine with matching ordered command and response codes. Startup was observed as a refusal on an already started device. The local and reference startup cases above cover successful transitions separately. The external engines are independent test tools and are unnecessary for this module's test suite.

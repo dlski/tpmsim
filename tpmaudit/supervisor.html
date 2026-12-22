@@ -1,0 +1,56 @@
+{{define "supervisor"}}
+{{template "top" .}}
+{{with .Supervisor}}
+<div class="sup">
+  <header class="sup-head">
+    <div><p class="eyebrow">Supervisor · observation #{{.Cursor}}</p>
+    <h2>Device state and command history</h2></div>
+    <a class="sup-action" href="">Refresh view ↻</a>
+  </header>
+  <div class="sup-stats">
+    <a href="/keys"><b>{{.Keys}}</b> Installed objects</a>
+    <a href="/sessions"><b>{{.Live}}</b> Active sessions</a>
+    <a href="/sessions"><b>{{.Saved}}</b> Saved slots</a>
+    <a href="/registers"><b>{{.Indices}}</b> NV indices</a>
+    <a href="/registers"><b>{{.PCRGeneration}}</b> PCR generation</a>
+  </div>
+  <div class="sup-grid">
+    <section class="sup-box">
+      <div class="sup-row"><h3>Current inventory</h3><a href="/supervisor">Clear focus</a></div>
+      <p class="sup-note">Select an entry to follow its commands.</p>
+      {{range .Items}}
+      {{if .Link}}<a class="sup-item" href="{{.Link}}#history" {{if .Selected}}aria-current="true"{{end}}>{{else}}<div class="sup-item">{{end}}
+        <span>{{.Title}}</span><code>{{.Address}}</code>
+        <small>{{.Summary}}</small>
+      {{if .Link}}</a>{{else}}</div>{{end}}
+      {{else}}<p class="sup-note">No installed objects, sessions or NV indices.</p>{{end}}
+      <p class="sup-note">Inspect <a href="/keys">EK public areas</a>, <a href="/sessions">policy digests</a> or <a href="/registers">PCR values</a>.</p>
+    </section>
+    <section class="sup-box" id="history">
+      <div class="sup-row"><h3>{{with .Focus}}{{.Title}} · {{.Address}}{{else}}All activity{{end}}</h3>
+        <a href="/commands">Commands ↗</a></div>
+      {{with .Focus}}<p class="sup-note">{{.Explanation}}</p>{{end}}
+      {{if .Warning}}<p class="banner banner-warn">{{.Warning}}</p>{{end}}
+      {{if .Window}}
+      <div class="sup-caption"><span>Window {{.Window}} · newest first</span>
+      <span>{{len .Events}} shown{{if .Refusals}} · <strong>{{.Refusals}} refused</strong>{{end}}</span></div>
+      {{end}}
+      <ol class="sup-events" aria-label="Command history">
+        {{range .Events}}
+        <li {{if .Failed}}class="sup-failed"{{end}}>
+          <a href="{{.Link}}">
+            <span class="sup-num">#{{.Cursor}}</span>
+            <span class="sup-op">{{.Operation}}</span><span class="sup-result">{{.Result}}</span>
+            {{if .Changes}}<small>{{.Changes}}</small>{{end}}
+            {{if .Reason}}<small class="sup-reason">{{.Reason}}</small>{{end}}
+            {{if .Truncated}}<small>Partial record · details were truncated</small>{{end}}
+          </a>
+        </li>
+        {{else}}{{if .Window}}<li class="sup-note">No matching records in this window.</li>{{end}}{{end}}
+      </ol>
+    </section>
+  </div>
+</div>
+{{end}}
+{{template "bottom" .}}
+{{end}}
