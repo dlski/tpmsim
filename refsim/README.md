@@ -1,6 +1,6 @@
 # Reference comparisons
 
-This optional Go module exercises [tpmsim](../README.md) and the Microsoft software TPM distributed with go-tpm-tools v0.4.11. It requires a working C toolchain. No test opens a physical device. The native dependency stays in this module.
+This optional Go module exercises [tpmsim](../README.md) with the Microsoft software TPM distributed with go-tpm-tools v0.4.11 and optionally swtpm. It requires a working C toolchain. No test opens a physical device. The native dependency stays in this module.
 
 From the `refsim` directory run the following.
 
@@ -8,13 +8,13 @@ From the `refsim` directory run the following.
 GOWORK=off CGO_ENABLED=1 go test -count=1 -v ./...
 ```
 
-The [wire comparisons](diff_test.go) use fresh devices. They compare full deterministic responses, selected stable fields or exact return codes. The [flow tests](flows_test.go) exercise signing, Quote, Certify and credential activation. Each engine has its own seeds and keys. A positive flow has to succeed on both.
+The [wire comparisons](diff_test.go) use fresh devices. They compare full deterministic responses, selected stable fields or exact return codes. The [flow tests](flows_test.go) exercise signing, Quote, Certify and credential activation. Each engine has its own seeds and keys. Every enabled engine must complete each positive case and recover the original credential bytes. TestDeviceMakeCredential exercises the actual TPM command separately from the two host generators.
 
-The [platform session tests](command_sessions_test.go) run seven request or response protection cases plus a GetRandom control on both engines. They also check the parameter number on a rejected PCR selection and the session-tag error on ContextSave, ContextLoad and FlushContext. The [command matrix](../docs/conformance/parity.md) maps each tested behavior to its primary case.
+The [platform session tests](command_sessions_test.go) run seven request or response protection cases plus a GetRandom control on every enabled engine. They also check the parameter number on a rejected PCR selection and the session-tag error on ContextSave, ContextLoad and FlushContext. The [command matrix](../docs/conformance/parity.md) maps each tested behavior to its primary case.
 
 ## Stateful comparisons
 
-From the repository root run `make test-reference` for tpmsim and Microsoft. Run `make test-swtpm` to add swtpm to the [NV](nv_state_test.go), [policy](policy_state_test.go), [PCR](pcr_state_test.go), [lifecycle](lifecycle_test.go), authorization and migration cases. The latter requires a Unix host with `swtpm` on PATH, TPM 2.0 support and the `disable-auto-shutdown` flag. The tested versions were swtpm 0.10.2 and libtpms 0.10.3. The tests use temporary state directories and private Unix sockets. No system daemon or preconfigured state is needed.
+From the repository root run `make test-reference` for tpmsim and Microsoft. Run `make test-swtpm` to run the [92 command cases](../docs/conformance/parity.md) with both references. Additional enrollment wire scripts compare only with Microsoft. The latter requires a Unix host with `swtpm` on PATH, TPM 2.0 support and the `disable-auto-shutdown` flag. The tested versions were swtpm 0.10.2 and libtpms 0.10.3. The tests use temporary state directories and private Unix sockets. No system daemon or preconfigured state is needed.
 
 For a focused run from the root use the following command.
 
@@ -57,11 +57,23 @@ To check a single engine, run the command below or replace `swtpm` in the test f
 GOWORK=off CGO_ENABLED=1 TPMSIM_SWTPM=1 go -C refsim test -count=1 -v -run '^TestCommandAttributeParity$/^swtpm$' .
 ```
 
+### Focused command checks
+
+Use the following filter from the root to exercise the newly compared families, including refusals and follow-up state.
+
+```sh
+GOWORK=off CGO_ENABLED=1 TPMSIM_SWTPM=1 go -C refsim test -count=1 -v -run '^Test(Asymmetric|BankAllocation|PlatformControls|SignedEvidence|Stream|NVOperations|NVWriteBoundary|NVHandleVisibility|DeviceMakeCredential|FlowAgreement|CreatePrimary|PlatformParameterProtection|ContextCommandsRejectSessions)' .
+```
+
+[Asymmetric commands](asymmetric_test.go), [streams](streams_test.go) and [signed evidence](signed_evidence_test.go) check results with host calculations. [NV operations](nv_operations_test.go) check Names, data and read locks. [Bank allocation](bank_allocation_test.go) distinguishes a pending request from its effect on reset. [Clock and self-test cases](platform_controls_test.go) check command semantics. They make no measurements of clock precision, entropy quality or physical diagnostic coverage.
+
 ## Known differences
+
+See the [command-by-command decisions](../docs/conformance/README.md#differences-by-command) for the tested profiles. A passing comparison can include an explicitly different result on each device.
 
 The [PolicyTemplate ordering check](../docs/conformance/README.md#policytemplate-ordering) records one difference on the tested swtpm build. Check the installed libtpms version if its result changes.
 
-[Fixed properties](properties_test.go) use a matched synthetic vendor. The reference reports 114 commands, including one vendor command. The enrollment device reports 24 standard commands and no vendor commands. The comparison checks those counts explicitly and compares the remaining properties in order.
+The [wire script](diff_test.go) uses a matched synthetic vendor for fixed properties. [Comparator tests](properties_test.go) exercise the comparison itself. The reference reports 114 commands, including one vendor command. The enrollment device reports 24 standard commands and no vendor commands. The comparison checks those counts explicitly and compares the remaining properties in order.
 
 | Request | Microsoft reference | tpmsim enrollment |
 |---|---|---|

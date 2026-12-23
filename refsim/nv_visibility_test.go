@@ -8,8 +8,7 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// TestNVHandleVisibility records the difference between listing a handle and
-// counting defined indices. Listing a handle alone says nothing about access.
+// TestNVHandleVisibility checks that disabling access preserves the inventory.
 func TestNVHandleVisibility(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -20,11 +19,17 @@ func TestNVHandleVisibility(t *testing.T) {
 				t.Fatal(err)
 			}
 			count := variableNVInventoryProperty(t, tr, tpm2.TPMPTHRNVIndex)
-			check := func(stage string, want bool) {
+			check := func(stage string, accessible bool) {
 				t.Helper()
 				got := slices.Contains(variableNVInventoryHandles(t, tr), idx)
-				if got != want {
-					t.Fatalf("%s: listed = %t, want %t", stage, got, want)
+				if !got {
+					t.Fatalf("%s: index missing from handle list", stage)
+				}
+				_, err := (tpm2.NVReadPublic{NVIndex: idx}).Execute(tr)
+				if !accessible {
+					wantHandleErrorAt(t, err, 1)
+				} else if err != nil {
+					t.Fatalf("%s: NV_ReadPublic: %v", stage, err)
 				}
 				if n := variableNVInventoryProperty(t, tr, tpm2.TPMPTHRNVIndex); n != count {
 					t.Fatalf("%s: inventory changed from %d to %d", stage, count, n)
@@ -33,8 +38,7 @@ func TestNVHandleVisibility(t *testing.T) {
 			check("initial", true)
 			owner := binary.BigEndian.AppendUint32(nil, uint32(tpm2.TPMRHOwner))
 			hierarchyRaw(t, tr, tpm2.TPMCCHierarchyControl, tpm2.TPMRHOwner, append(owner, 0))
-			// The platform profile hides the handle. Both reference engines list it.
-			check("disabled", engine != "platform")
+			check("disabled", false)
 			hierarchyRaw(t, tr, tpm2.TPMCCHierarchyControl, tpm2.TPMRHPlatform, append(owner, 1))
 			check("restored", true)
 		})

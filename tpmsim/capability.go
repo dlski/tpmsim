@@ -237,8 +237,10 @@ func (s *TPM) capabilityHandles(property, count uint32) ([]tpm2.TPMHandle, bool,
 		}
 		sort.Slice(eligible, func(i, j int) bool { return eligible[i] < eligible[j] })
 	case tpm2.TPMHTNVIndex:
+		// Part 3 §30.2 lists defined indices. Resource lookup separately
+		// checks whether the hierarchy permits use of a listed index.
 		for n := range s.device.nv.all() {
-			if uint32(n.Index) >= property && s.nvEnabled(n) {
+			if uint32(n.Index) >= property {
 				eligible = append(eligible, n.Index)
 			}
 		}

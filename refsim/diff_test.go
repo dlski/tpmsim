@@ -311,20 +311,39 @@ func creationDataAndHash(rsp []byte) []byte {
 }
 
 func TestCreatePrimary(t *testing.T) {
-	compare(t, "createprimary", []step{
-		{
-			name:   "rsa-ek",
-			send:   createPrimaryCmd(0x4000000B, tpm2.RSAEKTemplate),
-			rule:   ruleStable,
-			stable: creationDataAndHash,
-		},
-		{
-			name:   "ecc-ek",
-			send:   createPrimaryCmd(0x4000000B, tpm2.ECCEKTemplate),
-			rule:   ruleStable,
-			stable: creationDataAndHash,
-		},
-	})
+	sim, err := tpmsim.Open(tpmsim.WithSeed([]byte("enrollment creation data")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Close()
+	script := []step{
+		{name: "rsa-ek", send: createPrimaryCmd(0x4000000B, tpm2.RSAEKTemplate), rule: ruleStable, stable: creationDataAndHash},
+		{name: "ecc-ek", send: createPrimaryCmd(0x4000000B, tpm2.ECCEKTemplate), rule: ruleStable, stable: creationDataAndHash},
+	}
+	run := func(t *testing.T, tr transport.TPM) [][]byte {
+		t.Helper()
+		replies, err := runScript(tr, script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, r := range replies {
+			if responseCode(r) != 0 || len(creationDataAndHash(r)) == 0 {
+				t.Fatalf("%s: missing creation evidence, rc=%#x", script[i].name, responseCode(r))
+			}
+		}
+		return replies
+	}
+	enrollment := run(t, sim.Transport())
+	for _, engine := range stateEngines() {
+		t.Run(engine, func(t *testing.T) {
+			replies := run(t, stateEngine(t, engine))
+			for i, st := range script {
+				for _, msg := range diffResponses(st, replies[i], enrollment[i]) {
+					t.Errorf("%s: %s", st.name, msg)
+				}
+			}
+		})
+	}
 }
 
 // TestComparatorsDiscriminate proves the comparison rules actually fail when

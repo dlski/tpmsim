@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -224,8 +225,7 @@ func TestVariableNVInventory(t *testing.T) {
 		t.Fatalf("counter after increment = %x, want %x", read.Data.Buffer, want)
 	}
 
-	// Handle enumeration hides a disabled hierarchy while the property counts
-	// remain derived from all defined indices.
+	// Disabling a hierarchy changes access, leaving the inventory intact.
 	control := func(auth, enable tpm2.TPMHandle, state byte) {
 		t.Helper()
 		params := binary.BigEndian.AppendUint32(nil, uint32(enable))
@@ -236,14 +236,15 @@ func TestVariableNVInventory(t *testing.T) {
 	}
 	control(tpm2.TPMRHOwner, tpm2.TPMRHOwner, 0)
 	check("owner disabled", 2, 1)
-	for _, h := range variableNVInventoryHandles(t, tr) {
-		if h == variableNVInventoryOrdinary || h == variableNVInventoryCounter {
-			t.Fatalf("owner NV index %#x remained visible while owner was disabled", uint32(h))
-		}
+	if got := variableNVInventoryHandles(t, tr); !slices.Equal(got, handles) {
+		t.Fatalf("NV handles while disabled = %x, want %x", got, handles)
+	}
+	if _, err := (tpm2.NVReadPublic{NVIndex: variableNVInventoryOrdinary}).Execute(tr); !errors.Is(err, tpm2.TPMRCHandle) {
+		t.Fatalf("NV_ReadPublic while disabled: %v, want HANDLE", err)
 	}
 	control(tpm2.TPMRHPlatform, tpm2.TPMRHOwner, 1)
-	if got := variableNVInventoryHandles(t, tr); len(got) != len(handles) {
-		t.Fatalf("NV handles after re-enabling owner = %d, want %d", len(got), len(handles))
+	if got := variableNVInventoryHandles(t, tr); !slices.Equal(got, handles) {
+		t.Fatalf("NV handles after re-enabling owner = %x, want %x", got, handles)
 	}
 
 	if _, err := (tpm2.NVUndefineSpace{

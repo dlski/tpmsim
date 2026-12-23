@@ -158,7 +158,13 @@ func cmdNVWrite(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if n == nil {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 2)
 	}
-	data := append([]byte(nil), c.p.TPM2B()...)
+	data := c.p.TPM2B()
+	// On the platform profile, decode the TPM2B_MAX_NV_BUFFER bound
+	// before checking the configured transfer limit. Enrollment retains
+	// its original VALUE response for both limits.
+	if s.profile.platform && len(data) > maxNVBuffer {
+		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 1)
+	}
 	offset := int(c.p.U16())
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
@@ -172,7 +178,7 @@ func cmdNVWrite(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.Errorf(tpm2.TPMRCAttributes, "tpmsim: use the index-specific update command")
 	}
 	if len(data) > s.profile.nvBufferMax {
-		// Both transfers report TPM_RC_VALUE for an oversized buffer.
+		// A smaller profile limit applies to a well-formed buffer.
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 1)
 	}
 	if offset > int(n.Public.DataSize) {

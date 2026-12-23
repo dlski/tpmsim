@@ -16,7 +16,7 @@ import (
 // Only the extra HMAC session protects the first parameter. Policy
 // commands have a distinct trial session in their handle area.
 func TestPlatformParameterProtection(t *testing.T) {
-	for _, engine := range []string{"platform", "Microsoft"} {
+	for _, engine := range stateEngines() {
 		for _, tc := range []struct{ op, dir string }{
 			{"GetRandom", "out"}, // supported control
 			{"GetTestResult", "out"},
@@ -26,8 +26,7 @@ func TestPlatformParameterProtection(t *testing.T) {
 		} {
 			op, direction := tc.op, tc.dir
 			t.Run(engine+"/"+op+"/"+direction, func(t *testing.T) {
-				tr := platformOrReference(t, engine)
-				defer tr.Close()
+				tr := stateEngine(t, engine)
 				starter := tpm2.StartAuthSession{
 					TPMKey: tpm2.TPMRHNull, Bind: tpm2.TPMRHNull,
 					NonceCaller: tpm2.TPM2BNonce{Buffer: bytes.Repeat([]byte{0x11}, 32)},
@@ -47,7 +46,11 @@ func TestPlatformParameterProtection(t *testing.T) {
 				if op == "GetTestResult" {
 					err = protectedTestResult(tr, session)
 				} else if op == "GetRandom" {
-					_, err = (tpm2.GetRandom{BytesRequested: 8}).Execute(tr, session)
+					var draw *tpm2.GetRandomResponse
+					draw, err = (tpm2.GetRandom{BytesRequested: 8}).Execute(tr, session)
+					if err == nil && len(draw.RandomBytes.Buffer) != 8 {
+						t.Fatalf("GetRandom returned %d bytes, want 8", len(draw.RandomBytes.Buffer))
+					}
 				} else if op == "StartAuthSession" {
 					var opened *tpm2.StartAuthSessionResponse
 					opened, err = starter.Execute(tr, session)
@@ -146,18 +149,19 @@ func protectedTestResult(tr transport.TPM, a tpm2.Session) error {
 
 // A TPMS_PCR_SELECTION with a short bitmap isolates parameter attribution.
 func TestPCRSelectionParameterNumber(t *testing.T) {
-	for _, engine := range []string{"platform", "Microsoft"} {
-		tr := platformOrReference(t, engine)
-		sel := tpm2.TPMLPCRSelection{PCRSelections: []tpm2.TPMSPCRSelection{
-			{Hash: tpm2.TPMAlgSHA256, PCRSelect: []byte{1}},
-		}}
-		_, err := (tpm2.PCRRead{PCRSelectionIn: sel}).Execute(tr)
-		t.Logf("%s PCR_Read selection in P1 => %v", engine, err)
-		wantValueAtParameter(t, err, 1)
-		_, err = (tpm2.CreatePrimary{PrimaryHandle: tpm2.TPMRHOwner, InPublic: tpm2.New2B(tpm2.ECCSRKTemplate), CreationPCR: sel}).Execute(tr)
-		t.Logf("%s CreatePrimary selection in P4 => %v", engine, err)
-		wantValueAtParameter(t, err, 4)
-		tr.Close()
+	for _, engine := range stateEngines() {
+		t.Run(engine, func(t *testing.T) {
+			tr := stateEngine(t, engine)
+			sel := tpm2.TPMLPCRSelection{PCRSelections: []tpm2.TPMSPCRSelection{
+				{Hash: tpm2.TPMAlgSHA256, PCRSelect: []byte{1}},
+			}}
+			_, err := (tpm2.PCRRead{PCRSelectionIn: sel}).Execute(tr)
+			t.Logf("%s PCR_Read selection in P1 => %v", engine, err)
+			wantValueAtParameter(t, err, 1)
+			_, err = (tpm2.CreatePrimary{PrimaryHandle: tpm2.TPMRHOwner, InPublic: tpm2.New2B(tpm2.ECCSRKTemplate), CreationPCR: sel}).Execute(tr)
+			t.Logf("%s CreatePrimary selection in P4 => %v", engine, err)
+			wantValueAtParameter(t, err, 4)
+		})
 	}
 }
 
@@ -170,12 +174,14 @@ func platformOrReference(t *testing.T, engine string) transport.TPMCloser {
 			t.Fatal(err)
 		}
 		tr = d.Transport()
-	} else {
+	} else if engine == "Microsoft" {
 		d, err := simulator.GetWithFixedSeedInsecure(7)
 		if err != nil {
 			t.Fatal(err)
 		}
 		tr = transport.FromReadWriteCloser(d)
+	} else {
+		t.Fatalf("unknown engine %q", engine)
 	}
 	return tr
 }
@@ -183,10 +189,9 @@ func platformOrReference(t *testing.T, engine string) transport.TPMCloser {
 // Use actual saved context bytes. The handle is in a different area for
 // ContextSave and FlushContext, so place the session area explicitly.
 func TestContextCommandsRejectSessions(t *testing.T) {
-	for _, engine := range []string{"platform", "Microsoft"} {
+	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
-			tr := platformOrReference(t, engine)
-			defer tr.Close()
+			tr := stateEngine(t, engine)
 			obj, err := (tpm2.CreatePrimary{PrimaryHandle: tpm2.TPMRHOwner, InPublic: tpm2.New2B(tpm2.ECCSRKTemplate)}).Execute(tr)
 			if err != nil {
 				t.Fatal(err)
@@ -224,6 +229,18 @@ func TestContextCommandsRejectSessions(t *testing.T) {
 					t.Errorf("%s returned %v, want TPM_RC_AUTH_CONTEXT (Part 3 §5.5)", cmd.name, rc)
 				}
 			}
+			// Refused flushes must leave the object loaded. A valid flush removes it.
+			read := tpm2.ReadPublic{ObjectHandle: obj.ObjectHandle}
+			if _, err := read.Execute(tr); err != nil {
+				t.Fatalf("after refused flush: %v", err)
+			}
+			if _, err := (tpm2.FlushContext{FlushHandle: obj.ObjectHandle}).Execute(tr); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := read.Execute(tr); protectedPolicyLockoutRC(err) != uint32(tpm2.TPMRCReferenceH0) {
+				t.Fatalf("after flush: %v, want REFERENCE_H0", err)
+			}
+
 		})
 	}
 }

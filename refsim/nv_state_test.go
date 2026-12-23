@@ -268,3 +268,38 @@ func wantHandleErrorAt(t *testing.T, err error, want int) {
 		t.Errorf("expected TPM_RC_HANDLE on handle %d, got %v", want, err)
 	}
 }
+
+// A complete TPM2B_MAX_NV_BUFFER of 1025 bytes exceeds the wire limit
+// even when the ordinary index has room. A refused write preserves its Name.
+func TestNVWriteBoundary(t *testing.T) {
+	for _, engine := range stateEngines() {
+		t.Run(engine, func(t *testing.T) {
+			tr := stateEngine(t, engine)
+			const index = tpm2.TPMHandle(0x0150015a)
+			attrs := tpm2.TPMANV{OwnerRead: true, OwnerWrite: true}
+			pub := tpm2.TPMSNVPublic{NVIndex: index, NameAlg: tpm2.TPMAlgSHA256, Attributes: attrs, DataSize: 2048}
+			if _, err := (tpm2.NVDefineSpace{AuthHandle: tpm2.TPMRHOwner, PublicInfo: tpm2.New2B(pub)}).Execute(tr); err != nil {
+				t.Fatal(err)
+			}
+			name := requireNVPublic(t, tr, index, attrs, 2048)
+			n := tpm2.NamedHandle{Handle: index, Name: tpm2.TPM2BName{Buffer: name}}
+			write := tpm2.NVWrite{AuthHandle: tpm2.TPMRHOwner, NVIndex: n, Data: tpm2.TPM2BMaxNVBuffer{Buffer: bytes.Repeat([]byte{7}, 1025)}}
+			if _, err := write.Execute(tr); protectedPolicyLockoutRC(err) != 0x1d5 {
+				t.Errorf("1025-byte NV_Write: %v, want SIZE at parameter 1", err)
+			}
+			if !bytes.Equal(name, requireNVPublic(t, tr, index, attrs, 2048)) {
+				t.Fatal("Name changed after refusal")
+			}
+			write.Data.Buffer = write.Data.Buffer[:1024]
+			if _, err := write.Execute(tr); err != nil {
+				t.Fatal(err)
+			}
+			attrs.Written = true
+			n.Name.Buffer = requireNVPublic(t, tr, index, attrs, 2048)
+			r, err := (tpm2.NVRead{AuthHandle: tpm2.TPMRHOwner, NVIndex: n, Size: 1024}).Execute(tr)
+			if err != nil || !bytes.Equal(r.Data.Buffer, write.Data.Buffer) {
+				t.Fatalf("1024-byte readback: %v", err)
+			}
+		})
+	}
+}

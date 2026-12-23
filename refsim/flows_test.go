@@ -1,8 +1,9 @@
-// This file drives the signing, attestation and activation flows against both
-// the reference and tpmsim. A positive case must succeed on both devices.
+// Each engine signs and activates with its own keys. Check the same outcomes
+// without expecting identical credentials, tickets or signatures.
 package refsim
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rsa"
@@ -13,7 +14,6 @@ import (
 	"testing"
 
 	"example.org/tpmsim"
-	"github.com/google/go-tpm-tools/simulator"
 	legacy "github.com/google/go-tpm/legacy/tpm2"
 	"github.com/google/go-tpm/legacy/tpm2/credactivation"
 	"github.com/google/go-tpm/tpm2"
@@ -115,7 +115,7 @@ func scenario(tp transport.TPM) []check {
 		_, serr = (tpm2.Sign{
 			KeyHandle: named, Digest: tpm2.TPM2BDigest{Buffer: []byte("abc")}, Validation: h.Validation,
 		}).Execute(tp)
-		add("sign-message-refused", serr, nil, tpm2.TPMRCTicket)
+		add("sign-message-refused", serr, boolp(protectedPolicyLockoutRC(serr) == uint32(tpm2.TPMRCTicket)|0x340), tpm2.TPMRCTicket)
 	}
 
 	// Quote: the signature is over one hash of the attestation, and it must
@@ -171,8 +171,8 @@ func scenario(tp transport.TPM) []check {
 		idObj, encSecret, merr := tpmsim.MakeCredential(ekPub, ak.Name, secret, nil)
 		add("make-credential", merr, nil, nil)
 		if merr == nil {
-			_, aerr := activate(tp, ak, ek, idObj, encSecret)
-			add("activate-ours", aerr, nil, nil)
+			recovered, aerr := activate(tp, ak, ek, idObj, encSecret)
+			add("activate-ours", aerr, boolp(bytes.Equal(recovered, secret)), nil)
 		}
 		hv := &legacy.HashValue{Alg: legacy.AlgSHA256, Value: ak.Name.Buffer[2:]}
 		ekRSA, _ := tpm2.Pub(*ekPub)
@@ -181,8 +181,8 @@ func scenario(tp transport.TPM) []check {
 		if gerr == nil {
 			// The legacy generator returns the buffers with their 2-byte size
 			// prefixes.
-			_, aerr := activate(tp, ak, ek, id2[2:], enc2[2:])
-			add("activate-legacy", aerr, nil, nil)
+			recovered, aerr := activate(tp, ak, ek, id2[2:], enc2[2:])
+			add("activate-legacy", aerr, boolp(bytes.Equal(recovered, secret)), nil)
 		}
 	}
 	return out
@@ -244,34 +244,66 @@ func diffChecks(ref, sim []check) []string {
 				}
 			}
 			if one.c.verified != nil && !*one.c.verified {
-				bad = append(bad, fmt.Sprintf("%s/%s: the signature did not verify", one.who, one.c.name))
+				bad = append(bad, fmt.Sprintf("%s/%s: result verification failed", one.who, one.c.name))
 			}
 		}
 	}
 	return bad
 }
 
-// TestFlowAgreement runs the flows against both implementations.
+// TestFlowAgreement preserves the original enrollment comparison and
+// exercises the platform profile and every enabled reference independently.
 func TestFlowAgreement(t *testing.T) {
-	ref, err := simulator.GetWithFixedSeedInsecure(7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	refChecks := scenario(transport.FromReadWriteCloser(ref))
-	ref.Close()
-
 	s, err := tpmsim.Open(tpmsim.WithSeed([]byte("0123456789abcdef0123456789abcdef")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	simChecks := scenario(s.Transport())
-
-	for _, c := range refChecks {
-		t.Logf("reference %-24s err=%v verified=%v", c.name, c.err, fmtVerified(c.verified))
+	enrollment := scenario(s.Transport())
+	for _, engine := range stateEngines() {
+		t.Run(engine, func(t *testing.T) {
+			checks := scenario(stateEngine(t, engine))
+			for _, c := range checks {
+				t.Logf("%-24s err=%v verified=%v", c.name, c.err, fmtVerified(c.verified))
+			}
+			for _, msg := range diffChecks(checks, enrollment) {
+				t.Error(msg)
+			}
+		})
 	}
-	for _, msg := range diffChecks(refChecks, simChecks) {
-		t.Error(msg)
+}
+
+// TestDeviceMakeCredential exercises the Part 3 command separately from
+// the two host generators in TestFlowAgreement. Enrollment omits this command.
+func TestDeviceMakeCredential(t *testing.T) {
+	for _, engine := range stateEngines() {
+		t.Run(engine, func(t *testing.T) {
+			tr := stateEngine(t, engine)
+			create := func(pub tpm2.TPMTPublic) *tpm2.CreatePrimaryResponse {
+				t.Helper()
+				r, err := (tpm2.CreatePrimary{PrimaryHandle: tpm2.TPMRHEndorsement, InPublic: tpm2.New2B(pub)}).Execute(tr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			ek := create(tpm2.RSAEKTemplate)
+			ak := create(akTemplate(tpm2.TPMAlgECC))
+			secret := bytes.Repeat([]byte{0x42}, 32)
+			cmd := tpm2.MakeCredential{Handle: ek.ObjectHandle, ObjectName: ak.Name, Credential: tpm2.TPM2BDigest{Buffer: append(bytes.Clone(secret), 1)}}
+			if _, err := cmd.Execute(tr); protectedPolicyLockoutRC(err) != 0x1d5 {
+				t.Errorf("oversized credential: %v, want SIZE at parameter 1", err)
+			}
+			cmd.Credential.Buffer = secret
+			r, err := cmd.Execute(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := activate(tr, ak, ek, r.CredentialBlob.Buffer, r.Secret.Buffer)
+			if err != nil || !bytes.Equal(got, secret) {
+				t.Fatalf("credential did not round trip: %v", err)
+			}
+		})
 	}
 }
 

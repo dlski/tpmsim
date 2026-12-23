@@ -104,33 +104,6 @@ func hierarchyRaw(t *testing.T, tr transport.TPM, cc tpm2.TPMCC, auth tpm2.TPMHa
 	}
 }
 
-func authResult(t *testing.T, tr transport.TPM, cc tpm2.TPMCC, handles []tpm2.TPMHandle, sessions []tpm2.TPMSAuthCommand, params []byte) tpm2.TPMRC {
-	t.Helper()
-	var area []byte
-	for _, session := range sessions {
-		area = append(area, tpm2.Marshal(session)...)
-	}
-	var cmd []byte
-	cmd = binary.BigEndian.AppendUint16(cmd, uint16(tpm2.TPMSTSessions))
-	cmd = binary.BigEndian.AppendUint32(cmd, 0) // size, filled in below
-	cmd = binary.BigEndian.AppendUint32(cmd, uint32(cc))
-	for _, h := range handles {
-		cmd = binary.BigEndian.AppendUint32(cmd, uint32(h))
-	}
-	cmd = binary.BigEndian.AppendUint32(cmd, uint32(len(area)))
-	cmd = append(cmd, area...)
-	cmd = append(cmd, params...)
-	binary.BigEndian.PutUint32(cmd[2:6], uint32(len(cmd)))
-	rsp, err := tr.Send(cmd)
-	if err != nil {
-		t.Fatalf("TPM2 command %#x: %v", uint32(cc), err)
-	}
-	if len(rsp) < 10 {
-		t.Fatalf("TPM2 command %#x returned %d bytes", uint32(cc), len(rsp))
-	}
-	return tpm2.TPMRC(responseCode(rsp))
-}
-
 // A platform-created POLICY_DELETE index requires both the index policy
 // and platform authorization. The ordinary deletion path must leave it intact.
 func TestPlatformPolicyDelete(t *testing.T) {

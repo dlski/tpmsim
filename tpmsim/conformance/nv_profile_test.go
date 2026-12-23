@@ -178,3 +178,30 @@ func TestProfileNVReadOffsetRangeError(t *testing.T) {
 		t.Fatalf("fault events = %+v, want one transient retry", events)
 	}
 }
+
+func TestPlatformNVWriteLimits(t *testing.T) {
+	profile := tpmsim.DefaultProfile().WithPlatformCommands().WithNVBufferMax(768)
+	s, err := tpmsim.NewBuilder().Profile(profile).Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	named := defineNVOffsetTestIndex(t, s, nvOffsetTestIndex, 2048, nil)
+	for _, tc := range []struct {
+		size int
+		want uint32
+	}{
+		{1025, uint32(tpm2.TPMRCSize) | 0x140},
+		{769, uint32(tpm2.TPMRCValue) | 0x140},
+	} {
+		_, err := (tpm2.NVWrite{AuthHandle: tpm2.TPMRHOwner, NVIndex: named,
+			Data: tpm2.TPM2BMaxNVBuffer{Buffer: make([]byte, tc.size)}}).Execute(s.Transport())
+		if got := nvRawRC(t, err); got != tc.want {
+			t.Fatalf("NV_Write(%d) rc=%#x, want %#x", tc.size, got, tc.want)
+		}
+		pub, err := (tpm2.NVReadPublic{NVIndex: named.Handle}).Execute(s.Transport())
+		if err != nil || !bytes.Equal(pub.NVName.Buffer, named.Name.Buffer) {
+			t.Fatalf("NV_Write(%d) failed to preserve Name: %v", tc.size, err)
+		}
+	}
+}
