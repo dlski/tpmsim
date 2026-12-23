@@ -7,8 +7,7 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// policySessionHandleLimit is the reference's MAX_ACTIVE_SESSIONS: the width
-// of the policy session handle range, independent of how many sessions may be
+// The policy handle range is independent of the number of sessions that can be
 // loaded at once.
 const policySessionHandleLimit = 64
 
@@ -24,21 +23,19 @@ func newSessionSlots() sessionSlots {
 	return sessionSlots{entries: make(map[tpm2.TPMHandle]*session)}
 }
 
-// lookup returns the loaded session at h, or nil when the slot is empty.
 func (st *sessionSlots) lookup(h tpm2.TPMHandle) *session {
 	return st.entries[h]
 }
 
 func (st *sessionSlots) count() int { return len(st.entries) }
 
-// inRange reports whether h names one of this TPM's session slots.
 func (st *sessionSlots) inRange(h tpm2.TPMHandle) bool {
 	return (h>>24 == 0x02 || h>>24 == 0x03) && h&0xffffff < policySessionHandleLimit
 }
 
-// allocate returns the lowest free handle in the requested session namespace.
-// A slot is free only when neither session handle is loaded or reserved. It
-// does not publish the session; the caller installs it after preparation.
+// allocate finds the lowest slot available in both handle namespaces. A saved
+// session reserves its slot even while unloaded. Hold the lock through
+// installation.
 func (st *sessionSlots) allocate(typ tpm2.TPMSE, saved savedSessions) (tpm2.TPMHandle, bool) {
 	for slot := 0; slot < policySessionHandleLimit; slot++ {
 		hmacHandle := tpm2.TPMHandle(0x02000000 + slot)
@@ -63,14 +60,14 @@ func (st *sessionSlots) install(h tpm2.TPMHandle, sess *session) {
 	st.entries[h] = sess
 }
 
-// remove deletes h and returns the removed session, preserving its old
-// observation lifetime for the caller to report.
+// remove returns the session with its observation lifetime intact, or nil for
+// an empty slot.
 func (st *sessionSlots) remove(h tpm2.TPMHandle) *session {
 	sess := st.entries[h]
 	delete(st.entries, h)
 	return sess
 }
 
-// all visits loaded sessions under the device lock without allocating an
-// intermediate slice.
+// all yields live sessions in unspecified order. Hold the device lock
+// throughout iteration.
 func (st *sessionSlots) all() iter.Seq[*session] { return maps.Values(st.entries) }

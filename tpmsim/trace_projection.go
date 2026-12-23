@@ -1,8 +1,8 @@
 package tpmsim
 
-import "example.org/tpmsim/inspect"
+import "github.com/dlski/tpmsim/tpmsim/inspect"
 
-// projectPage converts a detached copy after releasing the device lock.
+// projectPage requires detached records and can run outside the device lock.
 func projectPage(page inspect.Page, recs []traceRecord) inspect.Page {
 	if !page.Enabled {
 		return page

@@ -14,7 +14,7 @@ The [platform session tests](command_sessions_test.go) run seven request or resp
 
 ## Stateful comparisons
 
-From the repository root run `make test-reference` for tpmsim and Microsoft. Run `make test-swtpm` to run the [92 command cases](../docs/conformance/parity.md) with both references. Additional enrollment wire scripts compare only with Microsoft. The latter requires a Unix host with `swtpm` on PATH, TPM 2.0 support and the `disable-auto-shutdown` flag. The tested versions were swtpm 0.10.2 and libtpms 0.10.3. The tests use temporary state directories and private Unix sockets. No system daemon or preconfigured state is needed.
+From the repository root run `make test-reference` for tpmsim and Microsoft. Run `make test-swtpm` to run the [96 command cases](../docs/conformance/parity.md) with both references. Additional enrollment wire scripts compare only with Microsoft. The latter requires a Unix host with `swtpm` on PATH, TPM 2.0 support and the `disable-auto-shutdown` flag. The tested versions were swtpm 0.10.2 and libtpms 0.10.3. The tests use temporary state directories and private Unix sockets. No system daemon or preconfigured state is needed.
 
 For a focused run from the root use the following command.
 
@@ -51,7 +51,7 @@ GOWORK=off CGO_ENABLED=1 TPMSIM_SWTPM=1 go -C refsim test -count=1 -v -run 'Obje
 
 The cases compare protected credentials through lockout, permanent bits, padded NV credentials, inventory changes, handle visibility, parameter completion and command metadata. The [scope notes](../docs/conformance/README.md#nv-handle-visibility) explain why handle counts and visible handles can differ.
 
-To check a single engine, run the command below or replace `swtpm` in the test filter with `Microsoft`. Each run must compare all 92 platform command words. The parent test reads the simulator's list before any engine subtest runs.
+To check a single engine, run the command below or replace `swtpm` in the test filter with `Microsoft`. Each run must compare all 96 platform command words. The parent test reads the simulator's list before any engine subtest runs.
 
 ```sh
 GOWORK=off CGO_ENABLED=1 TPMSIM_SWTPM=1 go -C refsim test -count=1 -v -run '^TestCommandAttributeParity$/^swtpm$' .

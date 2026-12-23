@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 const (

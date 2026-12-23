@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"time"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -163,7 +163,6 @@ func (s *TPM) traceNowNS() int64 {
 	return ns
 }
 
-// traceBeginCommand reserves the next preallocated ring slot for one frame.
 func (s *TPM) traceBeginCommand(cmd []byte) {
 	if !s.obs.ring.Enabled() {
 		return
@@ -186,7 +185,6 @@ func (s *TPM) traceBeginCommand(cmd []byte) {
 	s.obs.active = slot
 }
 
-// traceFinish completes the active record and advances the ring cursor.
 func (s *TPM) traceFinish(resp []byte) {
 	rec := s.obs.active
 	if rec == nil {
@@ -244,9 +242,8 @@ func (s *TPM) TraceAfter(cursor uint64, limit int) (inspect.Page, error) {
 	return projectPage(page, records), nil
 }
 
-// tracePageLocked copies retained records in cursor order. closed is supplied
-// explicitly by the device because observationState does not own lifecycle
-// state. A caller may hold this copy across any number of writes or ring wraps.
+// tracePageLocked copies records in cursor order under the device lock. The
+// copy remains valid across ring wraps.
 func (o *observationState) tracePageLocked(cursor uint64, limit int, closed bool) (inspect.Page, []traceRecord) {
 	ring := &o.ring
 	records, missed := ring.After(cursor, limit)

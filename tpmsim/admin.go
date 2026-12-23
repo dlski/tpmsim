@@ -1,12 +1,12 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
 // cmdStartup implements TPM2_Startup (Part 3 §9.3).
-// Open already starts the TPM. Reject a second startup before changing reset counters.
+// Reject a second startup before changing reset counters.
 func cmdStartup(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	mode := tpm2.TPMSU(c.p.U16())
 	if err := c.endParameters(); err != nil {
@@ -35,7 +35,6 @@ func cmdStartup(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdShutdown implements TPM2_Shutdown (Part 3 §9.4).
-// Record the requested startup mode only after validating the complete parameter area.
 func cmdShutdown(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	t := c.p.U16()
 	if err := c.endParameters(); err != nil {
@@ -57,7 +56,6 @@ func cmdShutdown(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdDictionaryAttackLockReset implements TPM2_DictionaryAttackLockReset (Part 3 §25.2).
-// Require the lockout hierarchy before clearing the failure count and timers.
 func cmdDictionaryAttackLockReset(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err

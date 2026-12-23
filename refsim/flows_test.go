@@ -13,7 +13,7 @@ import (
 	"math/big"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	legacy "github.com/google/go-tpm/legacy/tpm2"
 	"github.com/google/go-tpm/legacy/tpm2/credactivation"
 	"github.com/google/go-tpm/tpm2"
@@ -29,8 +29,7 @@ type check struct {
 	wantErr  error
 }
 
-// akTemplate is a restricted signing key. The reference requires an explicit
-// signing scheme for a restricted signing key, so the template names one.
+// Use an explicit signing scheme for the restricted attestation key.
 func akTemplate(alg tpm2.TPMAlgID) tpm2.TPMTPublic {
 	attrs := tpm2.TPMAObject{
 		FixedTPM: true, FixedParent: true, SensitiveDataOrigin: true,
@@ -251,8 +250,6 @@ func diffChecks(ref, sim []check) []string {
 	return bad
 }
 
-// TestFlowAgreement preserves the original enrollment comparison and
-// exercises the platform profile and every enabled reference independently.
 func TestFlowAgreement(t *testing.T) {
 	s, err := tpmsim.Open(tpmsim.WithSeed([]byte("0123456789abcdef0123456789abcdef")))
 	if err != nil {
@@ -314,8 +311,8 @@ func fmtVerified(v *bool) string {
 	return fmt.Sprint(*v)
 }
 
-// TestDiffChecksDiscriminates proves the flow comparison fails when it should,
-// including when both implementations agree on a bad result.
+// Matching responses still fail the comparison if both violate the expected
+// result.
 func TestDiffChecksDiscriminates(t *testing.T) {
 	good := check{name: "ok", verified: boolp(true)}
 	if got := diffChecks([]check{good}, []check{good}); len(got) != 0 {

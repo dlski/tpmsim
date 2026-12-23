@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/tpmsimtest"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/tpmsimtest"
 )
 
 func TestSubtestOwnsDevice(t *testing.T) {

@@ -3,8 +3,8 @@ package tpmsim
 import (
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -38,9 +38,7 @@ type pendingAudit struct {
 // owner follows this reservation independently of observation lifetimes.
 func auditSessionKey(sess *session) uint64 { return uint64(sess.Handle) }
 
-// initAuditSession initializes a session for auditing: zero digest of the
-// session hash width and no bind entity, as the reference does. The session
-// key itself is unchanged.
+// initAuditSession clears the bind entity but preserves the session key.
 func initAuditSession(sess *session) {
 	sess.Audit.Active = true
 
@@ -49,10 +47,8 @@ func initAuditSession(sess *session) {
 	sess.BindAuth = nil
 }
 
-// prepareAudit resolves and validates the single audit session before request
-// decryption. The cpHash therefore covers the protected parameter bytes as
-// received. Exclusivity is checked only for an already-initialized session
-// without auditReset, matching the reference session parser.
+// prepareAudit requires the original wire parameters for cpHash. Check
+// exclusivity only when continuing an existing audit without auditReset.
 func (s *TPM) prepareAudit(c *cmdCtx) error {
 	c.audit = nil
 	auditIndex := -1
@@ -65,7 +61,7 @@ func (s *TPM) prepareAudit(c *cmdCtx) error {
 		if auditIndex >= 0 {
 			return wire.SessionError(tpm2.TPMRCAttributes, i+1)
 		}
-		// checkSessionLayout established that this is a loaded HMAC session.
+		// The audit handle must identify a loaded HMAC session.
 		ps := s.startup.sessions.lookup(a.handle)
 		if a.attrs&auditExclusiveAttr != 0 && a.attrs&auditResetAttr == 0 &&
 			ps.Audit.Active && s.startup.exclusiveAudit != auditSessionKey(ps) {
@@ -192,10 +188,7 @@ func auditTargetSession(s *TPM, h tpm2.TPMHandle, n int) (*session, error) {
 	return sess, nil
 }
 
-// cmdGetSessionAuditDigest implements TPM2_GetSessionAuditDigest (Part 3
-// §18.5). Validate the endorsement administrator and signer, marshal the
-// session audit attestation with current exclusivity and digest, then sign it
-// through the shared attestation helpers.
+// cmdGetSessionAuditDigest implements TPM2_GetSessionAuditDigest (Part 3 §18.5).
 func cmdGetSessionAuditDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.handles[0] != tpm2.TPMRHEndorsement {
 		return nil, nil, wire.HandleError(tpm2.TPMRCValue, 1)

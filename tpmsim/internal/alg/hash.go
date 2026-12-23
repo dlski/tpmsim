@@ -5,9 +5,8 @@ import (
 	"crypto"
 	"hash"
 
-	// The hash implementations must be linked in: crypto.Hash.New panics for an
-	// algorithm whose package was not imported, and these four are the ones the
-	// TPM advertises.
+	// Link the advertised hashes even in consumers that never import their
+	// implementations directly.
 	_ "crypto/sha1"
 	_ "crypto/sha256"
 	_ "crypto/sha512"
@@ -15,10 +14,8 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// Hash is the single description of one TPM hash algorithm: its TPM id and
-// the standard-library hash it names. Digest sizes are derived from that
-// implementation, so a size can never disagree with its algorithm, and there
-// is no default for an unknown algorithm.
+// Hash pairs a TPM algorithm ID with its Go implementation. Derive the digest
+// size from that implementation.
 type Hash struct {
 	ID     tpm2.TPMAlgID
 	Crypto crypto.Hash
@@ -33,9 +30,8 @@ var hashAlgs = []Hash{
 	{tpm2.TPMAlgSHA512, crypto.SHA512},
 }
 
-// LookupHash returns the description of a TPM hash algorithm. An algorithm this
-// TPM does not implement, or one the build did not link in, is rejected here,
-// at the boundary, rather than silently replaced.
+// LookupHash returns false for unsupported algorithms and unavailable
+// implementations.
 func LookupHash(id tpm2.TPMAlgID) (Hash, bool) {
 	for _, h := range hashAlgs {
 		if h.ID == id && h.Crypto.Available() {

@@ -9,9 +9,7 @@ import (
 	"github.com/google/go-tpm/tpm2/transport"
 )
 
-// TestHierarchyLifecycle controls the owner hierarchy, changes its
-// authorization value and gates Clear before proving it removes ownership
-// state. Every engine starts from a fresh disposable TPM.
+// Use a fresh device for each engine because Clear discards ownership state.
 func TestHierarchyLifecycle(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -95,7 +93,6 @@ func TestHierarchyLifecycle(t *testing.T) {
 	}
 }
 
-// These commands lack typed wrappers in go-tpm v0.9.8.
 func hierarchyRaw(t *testing.T, tr transport.TPM, cc tpm2.TPMCC, auth tpm2.TPMHandle, params []byte) {
 	t.Helper()
 	session := tpm2.TPMSAuthCommand{Handle: tpm2.TPMRSPW}

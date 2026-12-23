@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"example.org/tpmsim/internal/trace"
+	"github.com/dlski/tpmsim/tpmsim/internal/trace"
 )
 
 // Defaults for Options fields left at their zero value.
@@ -25,16 +25,18 @@ func Open(opts ...Option) (*TPM, error) {
 	return openWithProfile(DefaultProfile(), false, 0, opts...)
 }
 
-// openWithProfile is the single construction path shared by Open and Builder.
-// It resolves the profile, applies each option once in caller order and freezes
-// the owned configuration values into the new TPM.
+// openWithProfile applies options in order and takes a private copy of the
+// seed and selected EK algorithms.
 func openWithProfile(profile Profile, observe bool, traceCap int, opts ...Option) (*TPM, error) {
 	resolved, err := profile.resolve()
 	if err != nil {
 		return nil, err
 	}
 	o := Options{}
-	for _, f := range opts {
+	for i, f := range opts {
+		if f == nil {
+			return nil, fmt.Errorf("tpmsim: nil option at index %d", i)
+		}
 		f(&o)
 	}
 	seed := o.Seed
@@ -57,7 +59,6 @@ func openWithProfile(profile Profile, observe bool, traceCap int, opts ...Option
 		rand:        o.Rand,
 		seed:        seed,
 		statePath:   o.StatePath,
-		vendor:      o.Vendor,
 		maxObjects:  o.MaxObjects,
 		maxSessions: o.MaxSessions,
 	}}
@@ -77,11 +78,8 @@ func openWithProfile(profile Profile, observe bool, traceCap int, opts ...Option
 	if len(o.EKAlgs) == 0 {
 		s.cfg.ekAlgs = []EKAlg{EKRSA2048, EKECCP256}
 	} else {
-		// Copy the caller's slice: a slice they keep and mutate must not change
-		// a running TPM.
 		s.cfg.ekAlgs = append([]EKAlg(nil), o.EKAlgs...)
 	}
-	s.cfg.vendor = normalizeVendor(s.cfg.vendor)
 
 	var img *image
 	switch {
@@ -108,6 +106,10 @@ func openWithProfile(profile Profile, observe bool, traceCap int, opts ...Option
 	}
 
 	if img == nil {
+		if err := validateIdentity(o.Vendor, s.cfg.ekAlgs); err != nil {
+			return nil, err
+		}
+		s.cfg.vendor = normalizeVendor(o.Vendor)
 		if err := s.manufacture(o.EKCA); err != nil {
 			return nil, err
 		}
@@ -137,9 +139,10 @@ func normalizeVendor(v Vendor) Vendor {
 	return v
 }
 
-// State returns an image at a command boundary; before Close it resumes as an
-// unorderly start. After Close it returns the frozen closed image, so time
-// spent closed never reaches the reopened TPM.
+// State returns a secret-bearing image at a command boundary. Without an
+// orderly shutdown marker, reopening simulates an unorderly start. After
+// Close, State returns a copy of the frozen image, excluding time spent
+// closed.
 func (s *TPM) State() ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -169,8 +172,8 @@ func (s *TPM) hostStart(kind startKind) error {
 		return err
 	}
 
-	// Wire commands account for time on entry. Charge the old epoch here
-	// too, so Clock, saved session deadlines and DA recovery advance once.
+	// Charge the old epoch before starting the next one so Clock, saved
+	// session deadlines and DA recovery account for this interval once.
 	s.advanceClock()
 	s.commitStart(kind, seed)
 	if kind == startReset {

@@ -15,7 +15,7 @@ func TestCommandSessionAndFaultRules(t *testing.T) {
 		nv := strings.HasPrefix(spec.name, "TPM2_NV_")
 		for _, kind := range []string{FaultNVRate, FaultNVUnavailable} {
 			in := faultInput{req: Request{Command: cc}}
-			if faultApplies(kind, in) != nv || nv && spec.nvIndex == nil {
+			if faultApplies(kind, in) != nv || nv && spec.nvIndex == nil && cc != tpm2.TPMCCNVGlobalWriteLock {
 				t.Errorf("%s: wrong %s eligibility or missing NV index", spec.name, kind)
 			}
 			in.unsupported = true

@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// policySession resolves a policy or trial session handle.
 func policySession(s *TPM, h tpm2.TPMHandle) (*session, error) {
 	ps := s.startup.sessions.lookup(h)
 	if ps == nil || (ps.Type != tpm2.TPMSEPolicy && ps.Type != tpm2.TPMSETrial) {

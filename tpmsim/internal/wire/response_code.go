@@ -42,9 +42,8 @@ func SessionError(code tpm2.TPMRC, n int) error {
 	return &Error{Code: Format1(code, 2, n), msg: code.Error()}
 }
 
-// ReferenceError returns TPM_RC_REFERENCE_H<n-1>: the n-th handle in the handle
-// area names an entity that is not loaded. The reference encodes the handle
-// index in the warning code itself, so no FMT1 bits are added.
+// ReferenceError takes a one-based handle position. TPM_RC_REFERENCE_H<n-1>
+// encodes the zero-based index in the warning itself.
 func ReferenceError(n int) error {
 	return &Error{Code: tpm2.TPMRC(0x910 + n - 1), msg: "tpmsim: handle references an entity that is not loaded"}
 }

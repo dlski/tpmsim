@@ -12,7 +12,7 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -420,8 +420,8 @@ func TestPolicyAuthorizeExternalTicket(t *testing.T) {
 		t.Fatalf("refused trial PolicyAuthorize changed digest to %x", got)
 	}
 
-	// Real-session refusals leave the digest untouched and carry the
-	// reference parameter indices.
+	// Expect the full parameter selector and an unchanged digest on
+	// refusal.
 	realSess := startPolicySession(t, tr, tpm2.TPMSEPolicy)
 	ones := bytes.Repeat([]byte{1}, hashSize)
 	if rc := rawPolicyRC(t, tr, tpm2.TPMCCPolicyAuthorize, realSess, extPolicyAuthorizeParams(

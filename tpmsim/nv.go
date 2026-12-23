@@ -1,8 +1,8 @@
 package tpmsim
 
 import (
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -152,7 +152,6 @@ func cmdNVUndefineSpaceSpecial(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdNVWrite implements TPM2_NV_Write (Part 3 §31.7).
-// Ordinary writes may update a range. Special index types have their own update rules.
 func cmdNVWrite(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	n := s.device.nv.lookup(c.handles[1])
 	if n == nil {
@@ -172,8 +171,8 @@ func cmdNVWrite(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.nvAccess(s.profile, 0, n, nvWrite); err != nil {
 		return nil, nil, err
 	}
-	// Part 3 §31.7 rejects this operation after permission and lock checks.
-	// Both software references return the base code without a handle selector.
+	// Part 3 §31.7. Permission and lock failures take precedence. Preserve
+	// the unqualified ATTRIBUTES response for an incompatible index type.
 	if n.Public.Attributes.NT != tpm2.TPMNTOrdinary {
 		return nil, nil, wire.Errorf(tpm2.TPMRCAttributes, "tpmsim: use the index-specific update command")
 	}
@@ -191,16 +190,16 @@ func cmdNVWrite(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, nil, nil
 }
 
-// write applies an already validated range to this area. WRITTEN is part of
-// the public area, so the first write also changes the index Name.
+// write requires a valid range. WRITTEN is part of the public area, so the
+// first write also changes the index Name.
 func (n *nvArea) write(offset int, data []byte) {
 	copy(n.Data[offset:], data)
 	n.Written = true
 	n.Public.Attributes.Written = true
 }
 
-// writeNV commits one validated write from any NV command through the store,
-// then records its single observation effect.
+// writeNV requires a validated range and final bytes. Trace the write once,
+// after any counter update.
 func (s *TPM) writeNV(n *nvArea, offset int, data []byte) {
 	s.device.nv.write(n, offset, data)
 	s.obs.traceNVWritten(n.Index, offset, len(data))
@@ -213,9 +212,8 @@ const (
 	maxNVBuffer    = 1024
 )
 
-// nvView returns the NV area as this command sees it: the stored area, or the
-// substituted certificate the fault engine chose for this command. The stored
-// area is never modified.
+// nvView may return the live area. Treat it as read-only. A substituted EK
+// certificate changes the data and reported size only for this command.
 func (c *cmdCtx) nvView(s *TPM, idx tpm2.TPMHandle) *nvArea {
 	n := s.device.nv.lookup(idx)
 	if n == nil || c.substitute == nil || n.origin != nvProvisionedEK {
@@ -280,7 +278,6 @@ func cmdNVReadPublic(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// nvDirection names the operation a permission check covers.
 type nvDirection uint8
 
 const (
@@ -303,7 +300,7 @@ func (n *nvArea) permits(authority tpm2.TPMHandle, dir nvDirection) bool {
 	return false
 }
 
-// Lock commands check permission even when the index is already locked.
+// nvPermission ignores lock state so an authorized lock can be repeated.
 func (c *cmdCtx) nvPermission(slot int, n *nvArea, dir nvDirection) error {
 	h := c.handles[slot]
 	if h == n.Index && slot < len(c.sessions) && c.sessions[slot].policyAuthorized {
@@ -315,8 +312,8 @@ func (c *cmdCtx) nvPermission(slot int, n *nvArea, dir nvDirection) error {
 	return nil
 }
 
-// nvAccess applies the profile's lock rule before permission. Command handlers
-// retain the error position and the decision to use this or nvPermission.
+// nvAccess checks platform locks before permission. A lock refusal takes
+// precedence even for an unauthorized access direction.
 func (c *cmdCtx) nvAccess(profile Profile, slot int, n *nvArea, dir nvDirection) error {
 	if profile.platform {
 		if dir == nvRead && n.readLocked() {

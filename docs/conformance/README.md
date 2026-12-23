@@ -1,13 +1,13 @@
 # Behavioral scope
 
-The simulator implements selected TPM 2.0 behavior for Go tests. Its [command index](../tcg/commands.md) follows [TCG TPM Library Part 3 v185](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf). The 92 platform commands cover the mandatory names in [PC Client 1.06, Table 12](https://medias.cdn.trustedcomputinggroup.org/production/PC_Client_Specific_Platform_TPM_Profile_for_TPM_2p0_Version_1p06_pub_dfe1482304.pdf#page=34). Profiles, the reported revision property, and the document revision used for navigation have distinct purposes.
+The simulator implements selected TPM 2.0 behavior for Go tests. Its [command index](../tcg/commands.md) follows [TCG TPM Library Part 3 v185](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf). The 96 platform commands cover the mandatory names in [PC Client 1.06, Table 12](https://medias.cdn.trustedcomputinggroup.org/production/PC_Client_Specific_Platform_TPM_Profile_for_TPM_2p0_Version_1p06_pub_dfe1482304.pdf#page=34). Profiles, the reported revision property, and the document revision used for navigation have distinct purposes.
 
-The [parity table](parity.md) lists one executable case per command and links each of the 92 commands to a case on both software references. The entry count is a discovery measurement. Full parameter coverage, conditional profile support, physical firmware behavior and certification remain outside that claim.
+The [parity table](parity.md) lists one executable case per command and links each of the 96 commands to a case on both software references. The entry count is a discovery measurement. Full parameter coverage, conditional profile support, physical firmware behavior and certification remain outside that claim.
 
 | Area | Scope |
 |---|---|
 | Enrollment | 24 commands. Passwords and unsalted policy or trial sessions. Historical signer Name and nonce behavior. |
-| Platform | Adds measured boot, HMAC and protected sessions, hierarchy controls, typed NV, contexts, persistence, signed session auditing and selected migration operations. |
+| Platform | Adds measured boot, HMAC and protected sessions, hierarchy controls, typed NV, contexts, persistence, signed session and command auditing and selected migration operations. |
 | Refusals | A short command buffer returns COMMAND_SIZE. Microsoft returned INSUFFICIENT for the two-byte frame. See the [NV write limits](#differences-by-command) for the enrollment exception. |
 | Device model | Locality zero, whole-bank allocation with SHA-256 retained, in-place STATE resume, immediate NV updates, simulated timing and lockout. No physical-presence signal, wear or firmware upgrade. |
 | Keys and migration | Issued EK certificates use RSA-2048 or P-256. Tested migration uses a P-256 signing child, RSA-2048 storage parent, SHA-256, AES-128-CFB outer protection and NULL inner wrapper. General migration templates, private LoadExternal and XOR protection are outside this scope. |
@@ -53,6 +53,12 @@ The [PCR test](../../refsim/pcr_state_test.go) separates digest bytes from count
 - [Password sessions](../../refsim/command_boundaries_test.go) require an empty nonce. A nonempty nonce through 64 bytes returns NONCE. A longer nonce fails decoding with SIZE. Both errors identify the session. This field is separate from the nonceTPM parameter of [PolicySecret](../../tpmsim/conformance/policy_secret_test.go).
 - [Policy commands](../../refsim/command_boundaries_test.go) and [GetCapability](../../refsim/capability_parameter_end_test.go) reject extra parameter bytes in a correctly framed request with SIZE. A mismatched frame length still reaches the local COMMAND_SIZE check before the action.
 
+## Command audit across transitions
+
+[Clear](../../refsim/command_audit_test.go) resets the audit counter to zero and preserves the active digest and selected commands. An [orderly Reset](../../refsim/audit_reset_test.go) preserves the counter and selection and empties the digest. All three engines agree on these two cases. [Protected Hash and list boundary tests](../../refsim/command_audit_test.go) also check the wire bytes used for auditing and the absence of effects after refusing a 255-entry list.
+
+There is a tension in Part 1 v185. The [command audit description](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=234) describes preservation across orderly shutdown. [Table 41](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=258) places the digest in reset-scoped state. We follow Table 41 and the observed Reset result. In-place Restart and Resume retain the digest. A host image excludes live sessions and the active log.
+
 ## NV state and saved images
 
 Both profiles reject WRITTEN, READLOCKED and WRITELOCKED in parameter 2 of NV_DefineSpace. The TPM sets these bits through writes and lock commands. [Restore](../../tpmsim/state_image.go) returns `ErrState` if an image's internal written flag disagrees with its public WRITTEN bit.
@@ -65,13 +71,13 @@ Both profiles reject WRITTEN, READLOCKED and WRITELOCKED in parameter 2 of NV_De
 
 ## Differences by command
 
-The seven original rows and four additional rows below account for all 11 entries marked **Different**. The baseline uses go-tpm-tools v0.4.11 and swtpm 0.10.2 with libtpms 0.10.3. A passing test here means the observed branch matches its expectation. Recheck a changed build before revising the expectation.
+The seven original rows and five additional rows below account for all 12 entries marked **Different**. The baseline uses go-tpm-tools v0.4.11 and swtpm 0.10.2 with libtpms 0.10.3. A passing test here means the observed branch matches its expectation. Recheck a changed build before revising the expectation.
 
 | Original command(s) | Classification | Evidence and decision |
 |---|---|---|
 | PCR_Read, PCR_Extend, PCR_Event, PCR_Reset | Platform counter policy | [Digest bytes agree](../../refsim/pcr_state_test.go). tpmsim and Microsoft start at 21 and count PCR 16. swtpm starts at 20 and exempts PCR 16. Keep the profile choice under [Part 1 §14.9](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=96). |
 | PolicyTemplate | Reference behavior | Keep the [mutual exclusion rule](#policytemplate-ordering). Only the tested swtpm accepts Template after NameHash. |
-| GetCapability | Inventory, framing and a corrected listing defect | [Attribute words](../../refsim/command_attributes_test.go) agree for all 92 platform commands. Microsoft advertises 114 commands and swtpm 110. Retain AUTHSIZE for an [empty authorization area](../../refsim/capability_parameter_end_test.go) under Part 3 §5.5. [NV enumeration](#nv-handle-visibility) now agrees. |
+| GetCapability | Inventory, framing and a corrected listing defect | [Attribute words](../../refsim/command_attributes_test.go) agree for all 96 platform commands. Microsoft advertises 114 commands and swtpm 110. Retain AUTHSIZE for an [empty authorization area](../../refsim/capability_parameter_end_test.go) under Part 3 §5.5. [NV enumeration](#nv-handle-visibility) now agrees. |
 | NV_Write | Corrected platform decoder, enrollment compatibility | [Platform and both references](../../refsim/nv_state_test.go) accept 1,024 bytes and return SIZE at parameter 1 (0x1d5) for 1,025. The refusal preserves the Name. Keep VALUE (0x1c4) for [enrollment](../../refsim/diff_test.go) and for a [smaller configured limit](../../tpmsim/conformance/nv_profile_test.go) within the wire bound. |
 
 | Newly compared command | Classification | Evidence and decision |
@@ -80,6 +86,7 @@ The seven original rows and four additional rows below account for all 11 entrie
 | PCR_Allocate | Required bank and reporting format | Only tpmsim requires SHA-256 to stay allocated. The references accept a pending request to remove it. In a separate [reset case](../../refsim/bank_allocation_test.go), tpmsim omits disabled banks and both references report zero masks. [Part 3 §30.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=335) permits both representations. |
 | ECC_Parameters | Supported curves | [P-256 parameters agree](../../refsim/asymmetric_test.go). Keep the platform curve set. Only the references accept P-224. |
 | TestParms | Parameter support and a residual refusal-code difference | [Tested RSA sizes](../../refsim/platform_controls_test.go) accepted in bits were 2048/3072/4096 on tpmsim, 1024/2048 on Microsoft and 1024/2048/3072 on swtpm. P-224 follows the curve set above. All reject 1234 bits, with KEY_SIZE (0x1c7) here and VALUE (0x1c4) on the references. Preserve the [existing contract](../../tpmsim/conformance/test_parms_test.go) pending a decision on decoding unsupported sizes. |
+| PolicyPhysicalPresence | Platform signal | All three extend the [same policy digest](../../refsim/policy_presence_test.go). At authorization the Microsoft harness asserts presence and reads the value. The simulator and swtpm return TPM_RC_PP on session 1 (0x990). The simulator has no presence switch. |
 
 ## Test evidence
 

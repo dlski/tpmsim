@@ -16,8 +16,8 @@ type transition struct {
 	shutdown, startup tpm2.TPMSU
 }
 
-// Part 1 §9.2 distinguishes reset, restart and resume. Microsoft Reset
-// owns both CLEAR commands, so it only exercises the reset case.
+// Part 1 §9.2 distinguishes Reset, Restart and Resume. Use the Microsoft
+// harness only for Reset, which requires both CLEAR transitions here.
 func TestLifecycleParity(t *testing.T) {
 	for _, tc := range []transition{
 		{"reset", tpm2.TPMSUClear, tpm2.TPMSUClear},

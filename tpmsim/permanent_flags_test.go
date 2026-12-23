@@ -74,8 +74,7 @@ func permanentFlagsCheck(t *testing.T, s *TPM, stage string, want uint32) {
 	}
 }
 
-// Exercise each sparse bit independently. The reference test also reaches
-// lockout through a failed authorization and checks administrative recovery.
+// Exercise each sparse bit independently.
 func TestPermanentFlags(t *testing.T) {
 	s := permanentFlagsOpen(t)
 	permanentFlagsCheck(t, s, "initial", 0)

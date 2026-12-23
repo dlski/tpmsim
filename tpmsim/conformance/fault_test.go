@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -29,7 +29,6 @@ func getCapability(t *testing.T, s *tpmsim.TPM) error {
 	return err
 }
 
-// TestFaultDefaultsOff proves every fault kind is inert until injected.
 func TestFaultDefaultsOff(t *testing.T) {
 	s := faultHarness(t)
 	if err := getCapability(t, s); err != nil {
@@ -133,12 +132,10 @@ func checkNVFault(t *testing.T, kind string, want tpm2.TPMRC, rc string) {
 	}
 }
 
-// TestFaultNVUnavailable checks that NV commands answer TPM_RC_NV_UNAVAILABLE.
 func TestFaultNVUnavailable(t *testing.T) {
 	checkNVFault(t, tpmsim.FaultNVUnavailable, tpm2.TPMRCNVUnavailable, "923")
 }
 
-// TestFaultNVRate checks that NV commands answer TPM_RC_NV_RATE.
 func TestFaultNVRate(t *testing.T) {
 	checkNVFault(t, tpmsim.FaultNVRate, tpm2.TPMRCNVRate, "920")
 }
@@ -260,7 +257,6 @@ func TestFaultUnexpectedReset(t *testing.T) {
 	}
 }
 
-// TestFaultClockJump checks the clock moves forward by the fault's Delay.
 func TestFaultClockJump(t *testing.T) {
 	now := time.Date(2034, 4, 4, 4, 4, 4, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -328,7 +324,6 @@ func TestFaultClockRollback(t *testing.T) {
 	}
 }
 
-// TestFaultSlow checks the slow fault delays the response once.
 func TestFaultSlow(t *testing.T) {
 	s := faultHarness(t)
 	remove := s.Inject(tpmsim.Fault{Kind: tpmsim.FaultSlow, Delay: 20 * time.Millisecond, Times: 1})
@@ -498,7 +493,6 @@ func digestOf(t *testing.T, pub *tpm2.TPMSNVPublic) []byte {
 	return sum[:]
 }
 
-// TestFaultResponseCodeKind checks the generic response-code kind.
 func TestFaultResponseCodeKind(t *testing.T) {
 	s := faultHarness(t)
 	kind := tpmsim.ResponseCodeKind(tpm2.TPMRCRetry)
@@ -515,7 +509,6 @@ func TestFaultResponseCodeKind(t *testing.T) {
 	}
 }
 
-// TestFaultUnknownKindPanics checks Inject refuses a kind this TPM cannot serve.
 func TestFaultUnknownKindPanics(t *testing.T) {
 	s := faultHarness(t)
 	defer func() {
@@ -526,9 +519,8 @@ func TestFaultUnknownKindPanics(t *testing.T) {
 	s.Inject(tpmsim.Fault{Kind: "not-a-fault"})
 }
 
-// TestFaultOnMissingAuthorization checks that a fault which answers a command
-// that is missing its authorization area is the response the caller sees, that
-// it spends its Times, and that the next command gets the ordinary refusal.
+// An answering fault precedes the missing-authorization check. Once the fault
+// is spent, the ordinary refusal must be visible again.
 func TestFaultOnMissingAuthorization(t *testing.T) {
 	s := faultHarness(t)
 	// A well-framed NV_Read with no authorization area.
@@ -574,9 +566,8 @@ func TestFaultOnMissingAuthorization(t *testing.T) {
 	}
 }
 
-// TestFaultMatcherCannotCorruptTheRequest checks that a Match callback gets its
-// own copy of the request, so a callback that writes to it cannot change the
-// command or what a later callback and the handler see.
+// Mutating a matcher's input must leave later matchers and the command itself
+// unaffected.
 func TestFaultMatcherCannotCorruptTheRequest(t *testing.T) {
 	s := faultHarness(t)
 	tr := s.Transport()
@@ -637,8 +628,6 @@ func TestFaultMatcherCannotCorruptTheRequest(t *testing.T) {
 	}
 }
 
-// TestFaultSubstituteIsCommandLocal checks that the substituted certificate is
-// chosen per command and never leaks into a command the fault does not serve.
 func TestFaultSubstituteIsCommandLocal(t *testing.T) {
 	s := faultHarness(t)
 	tr := s.Transport()

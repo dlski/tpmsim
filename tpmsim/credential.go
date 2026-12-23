@@ -12,8 +12,8 @@ import (
 	"io"
 	"math/big"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -99,14 +99,11 @@ func cmdActivateCredential(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// maxECCKeyBytes is the reference's MAX_ECC_KEY_BYTES, the largest
-// TPM2B_ECC_PARAMETER the unmarshal accepts.
+// Maximum wire size of a TPM2B_ECC_PARAMETER.
 const maxECCKeyBytes = 80
 
-// recoverCredential performs the TPM side of TPM2_ActivateCredential. It
-// follows the reference's order and response codes: the decrypt key's type
-// and attributes are checked first (keyHandle), then the encrypted secret is
-// decrypted (parameter 2), then the credential blob is unwrapped (parameter 1).
+// recoverCredential preserves refusal order. Check keyHandle first, then the
+// encrypted secret (parameter 2) before the credential blob (parameter 1).
 func recoverCredential(ek *object, akName, blob, secret []byte) ([]byte, error) {
 	if err := checkDecryptKey(ek); err != nil {
 		return nil, err
@@ -147,7 +144,6 @@ func recoverCredential(ek *object, akName, blob, secret []byte) ([]byte, error) 
 		return nil, wire.ParamError(tpm2.TPMRCIntegrity, 1)
 	}
 
-	// Decrypt the identity.
 	symKey := tpm2.KDFa(hash, seed, "STORAGE", akName, nil, 128)
 	block, err := aes.NewCipher(symKey)
 	if err != nil {
@@ -176,9 +172,8 @@ func recoverCredential(ek *object, akName, blob, secret []byte) ([]byte, error) 
 	return credential, nil
 }
 
-// checkDecryptKey requires keyHandle to be an asymmetric, restricted
-// decryption key; the reference answers TPM_RC_TYPE against handle 2
-// otherwise, even when a signing key is loaded there.
+// checkDecryptKey requires an asymmetric restricted decryption key. Even a
+// loaded signing key gets TPM_RC_TYPE on handle 2.
 func checkDecryptKey(ek *object) error {
 	if (ek.Public.Type != tpm2.TPMAlgRSA && ek.Public.Type != tpm2.TPMAlgECC) ||
 		!ek.Public.ObjectAttributes.Decrypt || !ek.Public.ObjectAttributes.Restricted {
@@ -217,8 +212,8 @@ func recoverSecret(ek *object, hash crypto.Hash, secret []byte, label string) ([
 		xi := new(big.Int).SetBytes(x)
 		yi := new(big.Int).SetBytes(y)
 		size := (params.BitSize + 7) / 8
-		// Out-of-range coordinates would overflow FillBytes; the on-curve
-		// check is left to crypto/ecdh's NewPublicKey below.
+		// Reject oversized coordinates before FillBytes. The encoded
+		// point still needs curve validation.
 		if xi.Cmp(params.P) >= 0 || yi.Cmp(params.P) >= 0 {
 			return nil, wire.ParamError(tpm2.TPMRCECCPoint, 2)
 		}
@@ -236,8 +231,8 @@ func recoverSecret(ek *object, hash crypto.Hash, secret []byte, label string) ([
 		}
 		z, err := ecdhKey.ECDH(ephPub)
 		if err != nil {
-			// TPM_RC_NO_RESULT is FMT0, so the reference adds no parameter
-			// index to it (RcSafeAddToResult leaves it unchanged).
+			// TPM_RC_NO_RESULT is FMT0 and carries no parameter
+			// index.
 			return nil, wire.Errorf(tpm2.TPMRCNoResult, "tpmsim: ECC key exchange produced no shared secret")
 		}
 		raw, err := key.PublicKey.Bytes()
@@ -254,8 +249,6 @@ func recoverSecret(ek *object, hash crypto.Hash, secret []byte, label string) ([
 	}
 }
 
-// parseECCPoint unmarshals the pair of TPM2B_ECC_PARAMETER values the
-// reference reads from TPM2B_ENCRYPTED_SECRET for an ECC EK.
 func parseECCPoint(secret []byte) (x, y []byte, err error) {
 	r := wire.NewReader(secret)
 	read := func() ([]byte, error) {

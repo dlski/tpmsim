@@ -1,13 +1,9 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
-
-// This file owns the rules a new public area must satisfy. They mirror the
-// reference implementation's SchemeChecks, so an invalid template is refused
-// with the same response code here and on the reference.
 
 // asymScheme returns a key template's scheme, its hash and its symmetric
 // algorithm.
@@ -29,7 +25,6 @@ func asymScheme(pub *tpm2.TPMTPublic) (scheme, hash, sym tpm2.TPMAlgID) {
 	return tpm2.TPMAlgNull, tpm2.TPMAlgNull, tpm2.TPMAlgNull
 }
 
-// isDecryptScheme reports whether alg is a decryption scheme for keyType.
 func isDecryptScheme(keyType, alg tpm2.TPMAlgID) bool {
 	switch keyType {
 	case tpm2.TPMAlgRSA:

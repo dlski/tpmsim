@@ -50,16 +50,15 @@ func bankAllocationMask(alg tpm2.TPMAlgID, full bool) tpm2.TPMSPCRSelection {
 	return tpm2.TPMSPCRSelection{Hash: alg, PCRSelect: mask}
 }
 
-// bankAllocationCall sends TPM2_PCR_Allocate with an empty platform password
-// authorization. go-tpm v0.9.8 has no typed PCR_Allocate command, so the
-// typed selection is wrapped in the standard session-tagged command frame.
+// bankAllocationCall wraps a typed PCR selection in a session-tagged command
+// with an empty platform password.
 func bankAllocationCall(t *testing.T, tr transport.TPM, sel tpm2.TPMLPCRSelection) (uint32, []byte) {
 	t.Helper()
 	return sendPasswordCommand(t, tr, tpm2.TPMCCPCRAllocate, tpm2.TPMRHPlatform, tpm2.Marshal(sel))
 }
 
-// This profile requires SHA-256. A successful reference request stays
-// pending until reset, so the active inventory is unchanged on every device.
+// Expect the profile to retain SHA-256. Even an accepted allocation must leave
+// the active banks unchanged until reset.
 func TestBankAllocationSHA256(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -214,9 +213,10 @@ func TestBankAllocationResetActivation(t *testing.T) {
 				}
 				bankAllocationCheckActivated(t, tr, engine)
 			case "Microsoft":
-				// The Microsoft wrapper owns the power cycle in Reset, which
-				// sends Shutdown CLEAR and Startup CLEAR; a Startup command
-				// after Shutdown alone reports TPM_RC_INITIALIZE.
+				// Use the Microsoft harness's Reset for the
+				// complete CLEAR power cycle. A wire-only
+				// restart returned TPM_RC_INITIALIZE in this
+				// setup.
 				s, err := simulator.Get()
 				if err != nil {
 					t.Fatal(err)
@@ -229,8 +229,9 @@ func TestBankAllocationResetActivation(t *testing.T) {
 				}
 				bankAllocationCheckActivated(t, tr, engine)
 			case "swtpm":
-				// swtpm needs a new process after Shutdown CLEAR; only the
-				// temporary state directory survives the power cycle.
+				// Start a fresh swtpm process with only the
+				// state directory carried across the power
+				// cycle.
 				dir := t.TempDir()
 				if !t.Run("shutdown", func(t *testing.T) {
 					tr := bootSWTPM(t, dir, tpm2.TPMSUClear)

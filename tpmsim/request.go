@@ -3,14 +3,13 @@ package tpmsim
 import (
 	"encoding/binary"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// maxCommandSize is the largest command the TPM accepts.
 const maxCommandSize = 4096
 
-// rcBadTag is TPM_RC_BAD_TAG, which go-tpm does not name.
+// rcBadTag is TPM_RC_BAD_TAG.
 const rcBadTag tpm2.TPMRC = 0x01E
 
 // authSession is one parsed TPMS_AUTH_COMMAND.
@@ -29,13 +28,14 @@ type authSession struct {
 
 // cmdCtx carries one parsed command to its handler.
 type cmdCtx struct {
-	audit    *pendingAudit
-	cc       tpm2.TPMCC
-	handles  []tpm2.TPMHandle
-	sessions []authSession
-	spec     command // fixed at dispatch for authorization, action and response
-	p        *wire.Reader
-	req      Request
+	audit          *pendingAudit
+	commandAuditCP []byte // cpHash for the device-wide audit, nil if unselected
+	cc             tpm2.TPMCC
+	handles        []tpm2.TPMHandle
+	sessions       []authSession
+	spec           command // fixed at dispatch for authorization, action and response
+	p              *wire.Reader
+	req            Request
 	// substitute is the wrong-EK certificate this command must serve, chosen
 	// by the fault engine and valid for this command only.
 	substitute []byte

@@ -3,7 +3,7 @@ package wire
 import (
 	"bytes"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -14,9 +14,9 @@ const PCRSelectMin = 3
 // and its TPM2B_AUTH and TPM2B_NONCE aliases.
 const MaxDigestSize = 64
 
-// ReadAuthValue decodes a new credential. Bound the complete field before
-// removing padding. The caller checks the entity's Name algorithm separately.
-// Session HMACs and nonces must keep their exact transmitted bytes.
+// ReadAuthValue bounds the entire field before stripping padding. Check the
+// entity-specific Name algorithm limit separately. Session HMACs and nonces
+// require their exact wire bytes.
 func ReadAuthValue(r *Reader, param int) ([]byte, error) {
 	raw := r.TPM2B()
 	if r.Err() != nil {

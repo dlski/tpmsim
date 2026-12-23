@@ -6,7 +6,7 @@ import (
 	"maps"
 	"sort"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -169,7 +169,8 @@ func (s *TPM) snapshotLocked() inspect.Snapshot {
 			Auditing: sess.Audit.Active, ExclusiveAudit: sess.Audit.Active && s.startup.exclusiveAudit == auditSessionKey(sess),
 			RequiresPassword: sess.Assertions.Password, RequiresAuthValue: sess.Assertions.AuthValue,
 			HasNameHash: len(sess.Assertions.NameHash) > 0, HasTemplateHash: len(sess.Assertions.TemplateHash) > 0,
-			Locality: sess.Assertions.Locality, ChecksNVWritten: sess.Assertions.NVWritten, NVWritten: sess.Assertions.NVWrittenState,
+			RequiresPhysicalPresence: sess.Assertions.PPRequired,
+			Locality:                 sess.Assertions.Locality, ChecksNVWritten: sess.Assertions.NVWritten, NVWritten: sess.Assertions.NVWrittenState,
 			PolicyDigest: inspectBytes(sess.Digest), CommandCode: uint32(sess.Command), PCRCounter: sess.PCRCounter, HasCPHash: len(sess.CPHash) > 0, HasDeadline: sess.deadlineMS != 0, SymmetricBits: sess.AESBits, Bound: len(sess.BindName) > 0,
 		})
 	}
@@ -235,8 +236,7 @@ func inspectBytes(b []byte) []byte {
 	return append([]byte(nil), b...)
 }
 
-// sortSnapshot orders detached map-derived slices after the TPM lock has been
-// released. It never touches live device state.
+// sortSnapshot requires a detached snapshot. Sort outside the device lock.
 func sortSnapshot(snap *inspect.Snapshot) {
 	saved := snap.Startup.SavedSessions
 	sort.Slice(saved, func(i, j int) bool { return saved[i].Sequence < saved[j].Sequence })

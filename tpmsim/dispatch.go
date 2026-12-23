@@ -3,11 +3,10 @@ package tpmsim
 import (
 	"encoding/binary"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// dispatch records at most one trace frame and runs dispatchFrame.
 func (s *TPM) dispatch(cmd []byte) []byte {
 	if !s.obs.ring.Enabled() {
 		return s.dispatchFrame(cmd)
@@ -18,9 +17,9 @@ func (s *TPM) dispatch(cmd []byte) []byte {
 	return resp
 }
 
-// dispatchFrame checks the header, then separates handles, authorizations
-// and the transmitted parameters (Part 3 §§5.2–5.5). Test faults can answer
-// before authorization. They never receive plaintext from a protected request.
+// dispatchFrame separates handles, authorizations and wire parameters (Part 3
+// §§5.2–5.5). Fault matching can precede authorization and must not expose
+// decrypted parameters.
 func (s *TPM) dispatchFrame(cmd []byte) []byte {
 	if len(cmd) < 10 {
 		return errResponse(tpm2.TPMRCCommandSize)
@@ -60,7 +59,6 @@ func (s *TPM) dispatchFrame(cmd []byte) []byte {
 		return errResponse(tpm2.TPMRCCommandCode)
 	}
 
-	// The tag is valid, but this operation forbids an authorization area.
 	if tag == tpm2.TPMSTSessions && spec.noSessions {
 		return errResponse(tpm2.TPMRCAuthContext)
 	}
@@ -122,10 +120,14 @@ func (s *TPM) handle(c *cmdCtx) []byte {
 		if err := s.prepareAudit(c); err != nil {
 			return errResponse(rcOf(err))
 		}
+		if err := s.prepareCommandAudit(c); err != nil {
+			return errResponse(rcOf(err))
+		}
 	}
 
-	// Part 1 §18. Only the handler sees decrypted parameters. Reserve the
-	// platform response nonces before the first possible command effect.
+	// Part 1 §18. Authorization and audit need the original wire bytes.
+	// Reserve platform response nonces early so a failed draw leaves the
+	// action unexecuted.
 	if err := s.decryptRequest(c); err != nil {
 		return errResponse(rcOf(err))
 	}
@@ -135,7 +137,6 @@ func (s *TPM) handle(c *cmdCtx) []byte {
 		}
 	}
 
-	// The Part 3 action consumes all fields before changing device state.
 	handles, params, err := c.spec.run(s, c)
 	if err != nil {
 		return errResponse(rcOf(err))
@@ -144,8 +145,8 @@ func (s *TPM) handle(c *cmdCtx) []byte {
 		return errResponse(rcOf(c.p.Err()))
 	}
 
-	// The enrollment profile draws nonces after the action.
-	// A failed draw there leaves an observable effect and a failure RC.
+	// Enrollment draws nonces after the action. A failed draw can return a
+	// failure RC after a state change.
 	if !s.profile.platform {
 		if err := s.prepareResponseNonces(c); err != nil {
 			return errResponse(rcOf(err))
@@ -159,6 +160,7 @@ func (s *TPM) handle(c *cmdCtx) []byte {
 	}
 	if s.profile.platform {
 		s.commitAudit(c, params)
+		s.commitCommandAudit(c, params)
 	}
 	auth := s.responseAuth(c, params)
 	return okResponse(len(c.sessions) > 0, handles, params, auth)

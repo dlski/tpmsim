@@ -1,8 +1,10 @@
 # tpmaudit
 
-Read-only HTML views of one running [tpmsim](../README.md) device. Embed `example.org/tpmsim/tpmaudit` in a Go test, or use the included demo. Each demo opens a disposable simulator in its own process. It never opens a physical TPM.
+Read-only HTML views of one running [tpmsim](../README.md) device. Embed `github.com/dlski/tpmsim/tpmaudit` in a Go test, or use the included demo. Each demo opens a disposable simulator in its own process. It never opens a physical TPM.
 
-The overview shows hierarchy enablement, Clear availability and lockout recovery. The supervisor connects objects, sessions and policy restrictions to the command history. A bounded developer trace is unsigned. [Signed session evidence](../tpmsim/conformance/audit_session_test.go) has a separate purpose.
+The overview shows hierarchy enablement, Clear availability and lockout recovery. The supervisor connects objects, sessions and policy restrictions to the command history. A session marked **Physical presence required** can build a policy, but this simulator cannot assert presence when the policy is used. A bounded developer trace is unsigned. [Signed session evidence](../tpmsim/conformance/audit_session_test.go) has a separate purpose.
+
+Trace rows retain the numerical return code. For a refusal, look for the parameter, handle or session number and the suggested check. Unknown codes stay visible. The [command catalog](audit_command_refs.go) supplies fallback labels and Part 3 links for the platform profile. [Command audit](../tpmsim/command_audit.go) can produce signed device evidence independently of this viewer.
 
 The handler imports the public [inspection types](../tpmsim/inspect/inspect.go) and Go's standard library. It prefers `Capture(recent)` to read public metadata and the trace tail at one command boundary. Sources that implement only `Snapshot` and `TraceAfter` provide a best-effort view. A new stream starts when the TPM is reopened.
 
@@ -96,7 +98,9 @@ The latest 200 records at most appear in the preview. Commands opens the pageabl
 
 ## Embed the view
 
-Import `example.org/tpmsim` and `example.org/tpmsim/tpmaudit`. In a separate consumer module, use the [local module instructions](../README.md#use-from-another-module). The [executable example](example_test.go) renders a response in memory without a listening socket.
+Mount the handler at `/` on a dedicated loopback server. Its links and embedded assets use root-relative URLs.
+
+Import `github.com/dlski/tpmsim/tpmsim` and `github.com/dlski/tpmsim/tpmaudit`. In a separate consumer module, use the [local module instructions](../README.md#use-from-another-module). The [executable example](example_test.go) renders a response in memory without a listening socket.
 
 ```go
 device, err := tpmsim.NewBuilder().Trace(128).Open()

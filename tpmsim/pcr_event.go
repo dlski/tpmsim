@@ -1,12 +1,11 @@
 package tpmsim
 
 import (
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// maxEventData is the largest TPM2B_EVENT buffer accepted by the reference.
 const maxEventData = 1024
 
 // eventDigests hashes event data in every allocated bank, in bank order.
@@ -43,9 +42,7 @@ func parsePCREventData(c *cmdCtx) ([]byte, error) {
 }
 
 // cmdPCREvent implements TPM2_PCR_Event (Part 3 §22.3).
-// Validate the handle and TPM2B_EVENT, hash the event in every allocated bank,
-// extend the PCR unless the handle is TPM_RH_NULL, and return those digests in
-// bank order.
+// TPM_RH_NULL returns the event digests without extending any PCR.
 func cmdPCREvent(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	h := c.handles[0]
 	if h != tpm2.TPMRHNull && h > pcrCount-1 {
@@ -70,9 +67,8 @@ func cmdPCREvent(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdPCRReset implements TPM2_PCR_Reset (Part 3 §22.8).
-// A real PCR handle is mandatory, and at locality 0 only PCRs 16 and 23 are
-// resettable. Reset every bank to zero, record the PCR effects, and advance
-// the generation counter once as PCRChanged does.
+// At locality 0 only PCRs 16 and 23 are resettable. Reset every bank but
+// advance the generation only once.
 func cmdPCRReset(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	h := c.handles[0]
 	if h == tpm2.TPMRHNull || h > pcrCount-1 {

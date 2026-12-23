@@ -49,14 +49,12 @@ func derTag(class, tag int, content []byte) []byte {
 	return append(out, content...)
 }
 
-// derPrim builds one primitive DER TLV.
 func derPrim(class, tag int, content []byte) []byte {
 	out := []byte{byte(class<<6 | tag)}
 	out = append(out, derLen(len(content))...)
 	return append(out, content...)
 }
 
-// derLen encodes a DER length.
 func derLen(n int) []byte {
 	if n < 0x80 {
 		return []byte{byte(n)}
@@ -69,7 +67,6 @@ func derLen(n int) []byte {
 	return append([]byte{byte(0x80 | len(b))}, b...)
 }
 
-// derOID returns the full DER of an object identifier.
 func derOID(oid asn1.ObjectIdentifier) []byte {
 	b, err := asn1.Marshal(oid)
 	if err != nil {

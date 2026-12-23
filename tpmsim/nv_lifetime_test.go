@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	stateimage "example.org/tpmsim/internal/image"
+	stateimage "github.com/dlski/tpmsim/tpmsim/internal/image"
 	"github.com/google/go-tpm/tpm2"
 )
 

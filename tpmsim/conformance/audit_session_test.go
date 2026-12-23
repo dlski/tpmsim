@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
@@ -36,9 +36,9 @@ func auditTestAttrsByte(a tpm2.TPMASession) byte {
 	return b
 }
 
-// auditTestSession is a minimal SHA-256 HMAC audit client for attributes that
-// go-tpm's convenience options do not expose, such as auditReset. It assumes
-// an unbound, unsalted session with an empty entity auth value.
+// auditTestSession gives the test direct control over auditReset and the other
+// session attributes. It requires an unbound, unsalted SHA-256 session with
+// empty entity authorization.
 type auditTestSession struct {
 	handle      tpm2.TPMHandle
 	nonceCaller []byte

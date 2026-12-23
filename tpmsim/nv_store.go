@@ -5,7 +5,7 @@ import (
 	"iter"
 	"maps"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -27,7 +27,7 @@ func (st *nvStore) lookup(h tpm2.TPMHandle) *nvArea {
 	return st.areas[h]
 }
 
-// define installs an already validated area.
+// define takes ownership of a validated area.
 func (st *nvStore) define(n *nvArea) {
 	if st.areas == nil {
 		st.areas = make(map[tpm2.TPMHandle]*nvArea)
@@ -42,7 +42,8 @@ func (st *nvStore) remove(h tpm2.TPMHandle) *nvArea {
 	return n
 }
 
-// all visits live indices under the device lock. Callers sort detached output.
+// all yields live indices in unspecified order. Hold the device lock
+// throughout iteration.
 func (st *nvStore) all() iter.Seq[*nvArea] { return maps.Values(st.areas) }
 
 func (st *nvStore) count() int { return len(st.areas) }
@@ -69,9 +70,8 @@ func (st *nvStore) startupClear() {
 	}
 }
 
-// nextCounter checks for overflow and returns the next value for n before any
-// mutation. The caller commits it through writeNV so one observation point
-// covers the write.
+// nextCounter computes a candidate without reserving it. An unwritten index
+// must advance beyond counters that may have been deleted.
 func (st *nvStore) nextCounter(n *nvArea) (uint64, error) {
 	var next uint64
 	if !n.Written {
@@ -89,9 +89,8 @@ func (st *nvStore) nextCounter(n *nvArea) (uint64, error) {
 	return next, nil
 }
 
-// write applies the local area update and advances the counter high-water mark
-// when a counter takes its new value. Both parts complete before the caller
-// records the single write effect.
+// write requires a validated range and the final bytes. Update the index and
+// counter maximum together.
 func (st *nvStore) write(n *nvArea, offset int, data []byte) {
 	n.write(offset, data)
 	if n.Public.Attributes.NT == tpm2.TPMNTCounter {

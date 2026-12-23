@@ -91,7 +91,6 @@ func nvAttrNames(mask uint32) []string { return flagNames(nvAttributes(mask).Fla
 func objectAttributes(mask uint32, typ uint16) *auditAttributes {
 	a := &auditAttributes{Type: "TPMA_OBJECT", Mask: fmt.Sprintf("0x%08X", mask), Flags: []attributeBit{}}
 	for _, f := range objectBits {
-		// Read each flag in light of this key's type and related settings.
 		switch {
 		case f.Bit == 18 && typ == 0x0025:
 			f = bitDefinition{18, "encrypt", "Can encrypt data", "Cannot encrypt"}

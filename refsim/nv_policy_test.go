@@ -48,7 +48,6 @@ func nvPolicyArgHash(operand []byte, offset uint16, op tpm2.TPMEO) []byte {
 	return h.Sum(nil)
 }
 
-// go-tpm v0.9.8 has the command code but no typed PolicyCounterTimer.
 func nvPolicyCounterTimer(t *testing.T, tr transport.TPM, sess tpm2.TPMHandle, operand []byte, offset uint16, op tpm2.TPMEO) tpm2.TPMRC {
 	t.Helper()
 	params := binary.BigEndian.AppendUint16(nil, uint16(len(operand)))

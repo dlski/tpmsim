@@ -7,25 +7,25 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	stateimage "example.org/tpmsim/internal/image"
+	stateimage "github.com/dlski/tpmsim/tpmsim/internal/image"
 
 	"github.com/google/go-tpm/tpm2"
 )
 
-// stateVersion is the state-image format version.
-//
-// Version 2 removed the PCR banks: every start re-initialises the PCRs, so
-// their values never survive an image, and storing them was misleading.
-// A v3 image contains persistent handles. Older readers must refuse it rather
-// than silently dropping keys. Keep v2 for devices without persistent objects.
+// Version 2 is the oldest supported image. Keep the lowest version that can
+// represent all persistent state so compatible readers can still open it.
+// Persistent handles and NV counter state require at least version 3.
 const stateVersion = 2
 const persistentImageVersion = 3
 
-// A v4 reader must restore hierarchy credentials and lockout configuration.
-// An older reader must refuse the image instead of opening with defaults.
+// Version 4 adds hierarchy state, PCR allocation and lockout settings. Reject
+// unsupported versions to avoid silently restoring defaults.
 const authorityImageVersion = 4
 
-// image is the serialisable form of a TPM's persistent state.
+// A v5 reader restores persistent command audit configuration. Older images
+// start with the same audit configuration as a newly manufactured device.
+const commandAuditImageVersion = 5
+
 type image struct {
 	Hierarchy  hierarchyState
 	Allocation pcrAllocation
@@ -48,6 +48,8 @@ type image struct {
 	EKCAKey    []byte
 	EKCAChain  [][]byte
 	EKs        []ekImage
+
+	CommandAudit *commandAuditState
 }
 
 type nvImage struct {
@@ -85,7 +87,6 @@ func (img *image) legacyNVOrigin(n nvImage, p *tpm2.TPMSNVPublic) nvOrigin {
 	return nvCommandDefined
 }
 
-// loadImage restores persistent state and performs the start the image calls for.
 func (s *TPM) loadImage(img *image) error {
 	if err := s.restorePersistent(img); err != nil {
 		return err
@@ -93,13 +94,22 @@ func (s *TPM) loadImage(img *image) error {
 	if img.Version < authorityImageVersion && (img.Hierarchy.configured() || len(img.Allocation.Banks) != 0 || img.DAConfig.Set || img.DA.RecoveryDisabled) {
 		return fmt.Errorf("%w: authority state in an older image", ErrState)
 	}
-	if img.Version == authorityImageVersion {
+	if img.Version >= authorityImageVersion {
 		if !s.profile.platform || !img.Hierarchy.valid() || !img.Allocation.valid() {
 			return fmt.Errorf("%w: invalid hierarchy profile", ErrState)
 		}
 		s.device.hier = img.Hierarchy
 		s.device.allocation = img.Allocation
 		s.device.daConfig = img.DAConfig
+	}
+	s.device.commandAudit = defaultCommandAudit()
+	if img.Version >= commandAuditImageVersion {
+		if img.CommandAudit == nil || !img.CommandAudit.valid(s.supportsCommand) {
+			return fmt.Errorf("%w: invalid command audit configuration", ErrState)
+		}
+		s.device.commandAudit = *img.CommandAudit
+	} else if img.CommandAudit != nil {
+		return fmt.Errorf("%w: unexpected command audit configuration", ErrState)
 	}
 	s.device.seeds = img.Seeds
 	s.device.proofs = img.Proofs
@@ -199,9 +209,9 @@ func (s *TPM) loadImage(img *image) error {
 		}
 	}
 
-	// The start the image calls for: an orderly Shutdown(CLEAR) is a TPM Reset,
-	// an orderly Shutdown(STATE) is a TPM Restart, and anything else is an
-	// unorderly start.
+	// Startup after restoring an image uses the saved shutdown marker. A
+	// STATE marker selects Restart because a host image excludes live
+	// session state.
 	switch s.life.shutdown {
 	case shutdownClear:
 		return s.start(startReset)
@@ -212,7 +222,6 @@ func (s *TPM) loadImage(img *image) error {
 	}
 }
 
-// encodeImage serialises the current persistent state.
 func (s *TPM) encodeImage() ([]byte, error) {
 	img := &image{
 		Version:    stateVersion,
@@ -247,10 +256,16 @@ func (s *TPM) encodeImage() ([]byte, error) {
 		return nil, err
 	}
 	if len(s.device.allocation.Banks) > 0 || s.device.hier.configured() || s.device.daConfig.Set || s.device.da.RecoveryDisabled {
-		img.Version = authorityImageVersion
+		if img.Version < authorityImageVersion {
+			img.Version = authorityImageVersion
+		}
 		img.Hierarchy = s.device.hier
 		img.Allocation = s.device.allocation
 		img.DAConfig = s.device.daConfig
+	}
+	if !s.device.commandAudit.isDefault() {
+		img.Version = commandAuditImageVersion
+		img.CommandAudit = &s.device.commandAudit
 	}
 	keyDER, err := x509.MarshalPKCS8PrivateKey(s.device.ekCA.Key)
 	if err != nil {
@@ -285,14 +300,14 @@ func sortNV(v []nvImage) {
 	}
 }
 
-// decodeImage parses and verifies a state image. An empty image is invalid:
-// only a nil Options.State means "no image supplied".
+// decodeImage requires a nonempty image. Check the framing and supported
+// version before restoring device state.
 func decodeImage(b []byte) (*image, error) {
 	var img image
 	if err := stateimage.Decode(b, &img); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrState, err)
 	}
-	if img.Version < stateVersion || img.Version > authorityImageVersion {
+	if img.Version < stateVersion || img.Version > commandAuditImageVersion {
 		return nil, fmt.Errorf("%w: version %d", ErrState, img.Version)
 	}
 	return &img, nil

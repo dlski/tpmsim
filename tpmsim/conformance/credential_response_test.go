@@ -7,8 +7,9 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// go-tpm v0.9.8 keeps the Auth slice supplied to HMACSession. Switch the
-// caller's expected credential at validation, after it has sent the command.
+// This test relies on go-tpm v0.9.8 reading the original Auth slice during
+// HMACSession response validation. Update that buffer only after the request
+// has used the old credential.
 type changedCredential struct {
 	tpm2.Session
 	current, next []byte

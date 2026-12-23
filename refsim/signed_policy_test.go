@@ -76,7 +76,6 @@ func signedSign(t *testing.T, priv *ecdsa.PrivateKey, digest []byte) tpm2.TPMTSi
 	}
 }
 
-// go-tpm v0.9.8 has the PolicyTicket command code but no typed command.
 func signedPolicyTicket(t *testing.T, tr transport.TPM, ps tpm2.TPMHandle, timeout, cpHashA, policyRef, authName []byte, ticket tpm2.TPMTTKAuth) error {
 	t.Helper()
 	var params []byte

@@ -16,17 +16,17 @@ type Options struct {
 	TraceTiming bool             // measure host dispatch timing when the builder enables tracing
 	Clock       func() time.Time // default time.Now; drives TPMS_CLOCK_INFO.clock, DA timers and certificate validity
 	Rand        io.Reader        // default crypto/rand.Reader; serials, nonces, the null seed; never keys
-	Seed        []byte           // nil: hierarchy seeds and generated keys from crypto/rand; set: derived deterministically for tests
+	Seed        []byte           // empty: randomized hierarchy seeds and keys; nonempty: derived deterministically for tests
 	State       []byte           // non-nil: resume this image instead of manufacturing
 	StatePath   string           // non-empty: load from and save to this file; an existing file wins over State
 	EKCA        *CA              // issuer of EK certificates; nil = a generated ECDSA P-256 root
-	EKAlgs      []EKAlg          // EKs to certify at manufacture; nil = {EKRSA2048, EKECCP256}
+	EKAlgs      []EKAlg          // EKs to certify at manufacture; empty = {EKRSA2048, EKECCP256}
 	Vendor      Vendor           // zero fields take the defaults listed in Vendor
 	MaxObjects  int              // loaded transient objects before TPM_RC_OBJECT_MEMORY; 0 = 3
 	MaxSessions int              // loaded sessions before TPM_RC_SESSION_MEMORY; 0 = 3
 }
 
-// Option sets one Options field.
+// Option configures a device before it opens.
 type Option func(*Options)
 
 // WithTraceTiming adds monotonic host offsets and durations to Builder.Trace
@@ -42,22 +42,29 @@ func WithClock(c func() time.Time) Option { return func(o *Options) { o.Clock = 
 // not call back into the same TPM.
 func WithRand(r io.Reader) Option { return func(o *Options) { o.Rand = r } }
 
-// WithSeed sets Options.Seed.
+// WithSeed selects deterministic test key generation for a nonempty seed.
+// An empty seed leaves key generation randomized.
 func WithSeed(seed []byte) Option { return func(o *Options) { o.Seed = seed } }
 
-// WithState sets Options.State.
+// WithState restores a trusted image returned by State. An existing file
+// configured with WithStatePath takes precedence. The image contains secrets.
 func WithState(image []byte) Option { return func(o *Options) { o.State = image } }
 
-// WithStatePath sets Options.StatePath.
+// WithStatePath loads the file if present and saves it on successful Close.
+// Use a private path with a single writer and check the Close error.
 func WithStatePath(path string) Option { return func(o *Options) { o.StatePath = path } }
 
-// WithEKCA sets Options.EKCA.
+// WithEKCA supplies the issuing certificate and signer for a new device.
+// Each certificate in its optional chain must be non-nil.
 func WithEKCA(ca *CA) Option { return func(o *Options) { o.EKCA = ca } }
 
-// WithEKAlgs sets Options.EKAlgs.
+// WithEKAlgs selects the EK certificates to provision at manufacture.
+// An empty slice selects both defaults. Unknown and duplicate entries fail
+// manufacture. Restoring an image retains its original selection.
 func WithEKAlgs(algs []EKAlg) Option { return func(o *Options) { o.EKAlgs = algs } }
 
-// WithVendor sets Options.Vendor.
+// WithVendor sets the manufacturer and model for a new device. Nonzero
+// values must fit the fields described by Vendor. Restored images retain theirs.
 func WithVendor(v Vendor) Option { return func(o *Options) { o.Vendor = v } }
 
 // WithMaxObjects sets Options.MaxObjects.
@@ -112,7 +119,9 @@ type CA struct {
 	Chain []*x509.Certificate
 }
 
-// Vendor sets the vendor properties; defaults: Manufacturer "SIMU", Model "tpmsim", FirmwareVersion 0x0001000000000000, SpecRevision 159.
+// Vendor sets the reported device identity. Zero fields default to
+// manufacturer "SIMU", model "tpmsim", firmware 0x0001000000000000 and
+// revision 159.
 type Vendor struct {
 	Manufacturer    string // exactly 4 ASCII bytes: TPM_PT_MANUFACTURER
 	Model           string // TPM_PT_VENDOR_STRING_1..4, at most 16 bytes
@@ -135,8 +144,8 @@ type Fault struct {
 	// of the request. Keep it bounded. Calling the same TPM, including
 	// Snapshot, Capture or a fault removal function, will deadlock.
 	Match func(Request) bool
-	Times int
-	Delay time.Duration
+	Times int           // number of firings, zero or negative means unlimited
+	Delay time.Duration // nonnegative duration for slow and clock faults
 }
 
 // Event is one recorded fault firing.
@@ -218,8 +227,9 @@ func (s *TPM) Events() []Event {
 	return out
 }
 
-// Transport returns the go-tpm transport; its Close closes s.
+// Transport returns a go-tpm transport for this device. Closing it closes s.
 func (s *TPM) Transport() transport.TPMCloser { return &tpmTransport{s: s} }
 
-// RW takes one whole command per Write and returns its response on the following Reads.
+// RW takes one whole command per Write. All RW handles share one pending
+// response. Drain it before the next Write. Closing any handle closes the TPM.
 func (s *TPM) RW() io.ReadWriteCloser { return &rwConn{s: s} }

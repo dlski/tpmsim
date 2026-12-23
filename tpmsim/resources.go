@@ -1,7 +1,7 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -60,4 +60,13 @@ func (s *TPM) nvEnabled(n *nvArea) bool {
 		return s.startup.hier.enabled(tpm2.TPMRHPlatformNV)
 	}
 	return s.startup.hier.enabled(tpm2.TPMRHOwner)
+}
+
+// checkProvisioningHandle accepts the two provisioning handles named
+// by TPMI_RH_PROVISION; a handle type mismatch is TPM_RC_VALUE on handle 1.
+func checkProvisioningHandle(h tpm2.TPMHandle) error {
+	if h != tpm2.TPMRHOwner && h != tpm2.TPMRHPlatform {
+		return wire.HandleError(tpm2.TPMRCValue, 1)
+	}
+	return nil
 }

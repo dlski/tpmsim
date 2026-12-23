@@ -7,8 +7,8 @@ import (
 	"errors"
 	"strconv"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -208,9 +208,8 @@ func cmdLoad(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdFlushContext implements TPM2_FlushContext (Part 3 §28.4).
-// Release a loaded object, a session or a saved reservation. The handle is a parameter.
+// The flush handle is a parameter, outside the handle area.
 func cmdFlushContext(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	// flushHandle is a parameter. TPM2_FlushContext has no handle area.
 	if len(c.params) != 4 {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: expected one flushHandle")
 	}
@@ -232,7 +231,6 @@ func cmdFlushContext(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdReadPublic implements TPM2_ReadPublic (Part 3 §12.4).
-// Return the public area, Name and profile-specific Qualified Name.
 func cmdReadPublic(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
@@ -248,11 +246,6 @@ func cmdReadPublic(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// This file owns object allocation and object lookup. The private-area codec
-// lives in private_area.go; it is simulator-local rather than the
-// specification's TPM2B_PRIVATE and does not round-trip with real hardware.
-
-// hierarchySeed returns the primary seed of a hierarchy handle.
 func (s *TPM) hierarchySeed(h tpm2.TPMHandle) ([]byte, bool) {
 	switch h {
 	case tpm2.TPMRHEndorsement:
@@ -262,14 +255,11 @@ func (s *TPM) hierarchySeed(h tpm2.TPMHandle) ([]byte, bool) {
 	case tpm2.TPMRHPlatform:
 		return s.device.seeds.Platform, true
 	case tpm2.TPMRHNull:
-		// The null hierarchy seed is the transient null seed, drawn fresh at
-		// every clear start.
 		return s.startup.nullSeed, true
 	}
 	return nil, false
 }
 
-// newKeyFromTemplate derives or generates the private key for tmpl.
 func (s *TPM) newKeyFromTemplate(tmpl *tpm2.TPMTPublic, label string) (crypto.Signer, error) {
 	return s.newKeyFromTemplateSeed(tmpl, label, s.cfg.seed)
 }
@@ -298,7 +288,6 @@ func (s *TPM) newKeyFromTemplateSeed(tmpl *tpm2.TPMTPublic, label string, seed [
 	return nil, errors.New("unsupported key kind " + kind)
 }
 
-// lookupObject is shared by authorization, command execution and observation.
 func (s *TPM) lookupObject(h tpm2.TPMHandle) *object {
 	if h>>24 == 0x81 {
 		return s.device.persistent[h]
@@ -322,9 +311,6 @@ func (s *TPM) objectAt(h tpm2.TPMHandle, n int) (*object, error) {
 	return nil, wire.HandleError(tpm2.TPMRCValue, n)
 }
 
-// addObject prepares a transient object for the resolved parent and installs
-// it in the lowest free transient slot, as the reference's FindEmptyObjectSlot
-// does.
 func (s *TPM) addObject(pub *tpm2.TPMTPublic, priv crypto.Signer, auth []byte, parent, hierarchy tpm2.TPMHandle) (*object, error) {
 	handle, ok := s.startup.objects.allocate(s.cfg.maxObjects)
 	if !ok {
@@ -380,8 +366,8 @@ func (s *TPM) installTransient(handle tpm2.TPMHandle, o *object) {
 	s.obs.traceAllocatedObject(o)
 }
 
-// creationData builds a TPMS_CREATION_DATA and its hash. parentNameAlg is
-// TPM_ALG_NULL when the parent is a hierarchy, as the reference reports it.
+// creationData uses TPM_ALG_NULL for parentNameAlg when the parent is a
+// hierarchy.
 func (s *TPM) creationData(sel tpm2.TPMLPCRSelection, parentNameAlg tpm2.TPMAlgID, parentName, parentQualifiedName, outsideInfo []byte) ([]byte, []byte) {
 	var w wire.Writer
 	w.U32(uint32(len(sel.PCRSelections)))

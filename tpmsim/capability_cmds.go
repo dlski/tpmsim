@@ -1,12 +1,11 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
 // cmdGetCapability implements TPM2_GetCapability (Part 3 §30.2).
-// Return the requested page of properties for this device profile.
 func cmdGetCapability(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	cap := tpm2.TPMCap(c.p.U32())
 	prop := c.p.U32()

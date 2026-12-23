@@ -1,7 +1,7 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -24,8 +24,6 @@ type daLimits struct {
 	recoveryMS uint64
 }
 
-// limits resolves the active DA limits. The zero value selects the simulator
-// defaults; Set distinguishes an explicit all-zero configuration.
 func (p daParameters) limits() daLimits {
 	if !p.Set {
 		return daLimits{tries: maxAuthFail, intervalMS: lockoutIntervalMS, recoveryMS: lockoutRecoveryMS}

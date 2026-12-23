@@ -5,7 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/elliptic"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	crand "crypto/rand"
 	"crypto/rsa"
@@ -31,9 +31,8 @@ func asymOpen(t *testing.T) *TPM {
 	return s
 }
 
-// asymRawCall sends a command with no sessions and returns the response code
-// and body. It is used for the two asymmetric commands go-tpm has no typed
-// request for.
+// asymRawCall sends a sessionless command and preserves the full response code
+// and body.
 func asymRawCall(t *testing.T, s *TPM, cc tpm2.TPMCC, handles []tpm2.TPMHandle, params []byte) (tpm2.TPMRC, []byte) {
 	t.Helper()
 	cmd := make([]byte, 10+4*len(handles)+len(params))

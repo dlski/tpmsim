@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
@@ -87,8 +87,8 @@ func TestCapabilityParameterEnd(t *testing.T) {
 			rc, body := sendFrame(t, tr, truncated)
 			want := wantCommandSz
 			if engine == "Microsoft" || engine == "swtpm" {
-				// The references report INSUFFICIENT on the first
-				// incomplete 32-bit parameter field.
+				// Expect INSUFFICIENT at the first incomplete
+				// 32-bit field on both comparison engines.
 				want = uint32(tpm2.TPMRCInsufficient) | 0x40 | uint32((n/4+1)<<8)
 			}
 			if rc != want || len(body) != 0 {

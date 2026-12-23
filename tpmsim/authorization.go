@@ -5,8 +5,8 @@ import (
 	"crypto/hmac"
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -40,7 +40,6 @@ func (s *TPM) validateHandleArea(c *cmdCtx) error {
 	return nil
 }
 
-// authorizesDA reports whether the command authorizes a DA-protected entity.
 func (s *TPM) authorizesDA(spec command, handles []tpm2.TPMHandle, sessions []authSession) bool {
 	for i, idx := range spec.auth {
 		if i >= len(sessions) {
@@ -56,7 +55,8 @@ func (s *TPM) authorizesDA(spec command, handles []tpm2.TPMHandle, sessions []au
 	return false
 }
 
-// authorize validates the authorization area of a command.
+// Authorization can update dictionary-attack accounting even when it refuses a
+// command before the action runs.
 func (s *TPM) authorize(c *cmdCtx) error {
 	if len(c.sessions) < len(c.spec.auth) {
 		return wire.Errorf(tpm2.TPMRCAuthMissing, "tpmsim: missing authorization")

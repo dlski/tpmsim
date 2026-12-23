@@ -1,6 +1,6 @@
 # Choosing who owns a TPM state change
 
-[TCG working guide](../tcg/working-guide.md) · [Device architecture](README.md) · [Command directory](../tcg/commands.md)
+[TCG working guide](../tcg/working-guide.md) · [Device architecture](README.md) · [Comment guide](comments.md) · [Command directory](../tcg/commands.md)
 
 **Give a function the smallest receiver that can keep the relevant state consistent.** The device coordinates an exchange. A command explains the operation. The resource that owns a fact keeps it true for every caller.
 

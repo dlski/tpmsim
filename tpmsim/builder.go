@@ -19,9 +19,9 @@ func DefaultProfile() Profile {
 
 // WithPlatformCommands adds random bytes, clock reading, algorithm parameter
 // checks, self-tests, policy sealing, persistent objects, saved contexts,
-// HMAC and protected sessions, NV counters, bits, extension, locks and certification.
-// In this profile ReadPublic and signed
-// attestations use parent-qualified names. The default enrollment profile
+// HMAC and protected sessions, command audit, NV counters, bits, extension,
+// locks and certification. In this profile ReadPublic and signed attestations
+// use parent-qualified names. The default enrollment profile
 // keeps its original signer encoding and its 24 commands.
 func (p Profile) WithPlatformCommands() Profile {
 	p.platform = true
@@ -29,7 +29,7 @@ func (p Profile) WithPlatformCommands() Profile {
 }
 
 // WithNVBufferMax returns a copy of p with TPM_PT_NV_BUFFER_MAX and the NV
-// read and write transfer limit set to n. Values from 1 through maxNVBuffer
+// read and write transfer limit set to n. Values from 1 through 1024
 // are accepted; an invalid explicit value is reported by Open.
 func (p Profile) WithNVBufferMax(n int) Profile {
 	p.nvBufferMax = n

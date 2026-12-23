@@ -10,10 +10,8 @@ import (
 	"github.com/google/go-tpm/tpm2/transport"
 )
 
-// TestNVStateTrajectory follows an ordinary owner-managed NV index through
-// definition, first write, partial reads, refused overruns, write locking,
-// and deletion. Every state observation is checked against the TPM values,
-// not merely compared between implementations.
+// Check each state transition against expected TPM values. Comparing engines
+// alone would miss a shared error.
 func TestNVStateTrajectory(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -158,8 +156,7 @@ func TestNVStateTrajectory(t *testing.T) {
 	}
 }
 
-// TestNVCounterStateTrajectory checks that a typed counter starts unwritten,
-// takes the first increment value and changes its Name only when WRITTEN is set.
+// Only the first increment sets WRITTEN and changes the counter's Name.
 func TestNVCounterStateTrajectory(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {

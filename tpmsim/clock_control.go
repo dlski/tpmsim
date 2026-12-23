@@ -4,13 +4,11 @@ import (
 	"encoding/binary"
 	"io"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// Clock-rate control constants. The three adjustment steps mirror the reference
-// platform's 1%, 0.1% and minimum (~1/30000) rate changes expressed in parts per
-// million, with the reference guard band bounding the accumulated adjustment.
+// Rate steps and the cumulative limit are expressed in parts per million.
 const (
 	clockRateScalePPM      int64  = 1_000_000
 	clockRateFineStepPPM   int64  = 33
@@ -21,10 +19,9 @@ const (
 )
 
 const (
-	// stirRandomMaxData is the reference TPM2B_SENSITIVE_DATA capacity.
+	// TPM2B_SENSITIVE_DATA capacity for StirRandom.
 	stirRandomMaxData = 128
-	// stirRandomHostEntropyBytes matches the reference DRBG seed size: 32-byte
-	// AES key plus a 16-byte IV. It is drawn from the configured host provider.
+	// Model one seed-sized entropy draw (32-byte key plus 16-byte IV).
 	stirRandomHostEntropyBytes = 48
 )
 
@@ -89,21 +86,10 @@ func (l *lifecycleState) adjustRate(delta int64) {
 	l.ratePPM = addClockRatePPM(l.ratePPM, delta)
 }
 
-// clockControlProvisioningAuthority accepts the two provisioning handles named
-// by TPMI_RH_PROVISION; a handle type mismatch is TPM_RC_VALUE on handle 1.
-func clockControlProvisioningAuthority(h tpm2.TPMHandle) error {
-	if h != tpm2.TPMRHOwner && h != tpm2.TPMRHPlatform {
-		return wire.HandleError(tpm2.TPMRCValue, 1)
-	}
-	return nil
-}
-
 // cmdClockSet implements TPM2_ClockSet (Part 3 §29.2).
-// Check the provisioning authority, validate the complete UINT64 parameter,
-// reject values above the architectural limit or below the current clock, then
-// move the persistent device clock without changing power-on elapsed time.
+// Advancing Clock leaves elapsed time since power-on unchanged.
 func cmdClockSet(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	if err := clockControlProvisioningAuthority(c.handles[0]); err != nil {
+	if err := checkProvisioningHandle(c.handles[0]); err != nil {
 		return nil, nil, err
 	}
 	if err := platformExactParams(c, 8); err != nil {
@@ -118,10 +104,9 @@ func cmdClockSet(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdClockRateAdjust implements TPM2_ClockRateAdjust (Part 3 §29.3).
-// Check the provisioning authority and the signed one-byte TPM_CLOCK_ADJUST
-// value before applying a bounded additive change to the clock rate.
+// Adjustments accumulate up to the profile limit.
 func cmdClockRateAdjust(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	if err := clockControlProvisioningAuthority(c.handles[0]); err != nil {
+	if err := checkProvisioningHandle(c.handles[0]); err != nil {
 		return nil, nil, err
 	}
 	if err := platformExactParams(c, 1); err != nil {
@@ -151,16 +136,8 @@ func cmdClockRateAdjust(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdStirRandom implements TPM2_StirRandom (Part 3 §16.2).
-// Validate the TPM2B_SENSITIVE_DATA parameter and its exact extent before
-// touching entropy. Then obtain fresh host entropy on every call, including an
-// empty inData, so caller bytes are only additional input and never the sole
-// entropy source.
-//
-// Provider semantics: Options.Rand is the host seed entropy provider (default
-// crypto/rand.Reader, injectable with WithRand). GetRandom draws directly from
-// that provider, so the simulator has no separate retained DRBG state to carry
-// a stir; StirRandom requires a successful host draw and cannot fabricate a
-// result from caller data alone.
+// Require a fresh host entropy draw even for empty input. This simulator keeps
+// no separate generator state to carry a stir across calls.
 func cmdStirRandom(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Remaining() < 2 {
 		return nil, nil, wire.ParamError(tpm2.TPMRCInsufficient, 1)

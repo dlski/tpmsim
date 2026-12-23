@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func TestSupervisorCaptureAndStaleSelections(t *testing.T) {

@@ -7,8 +7,8 @@ import (
 	"crypto/sha256"
 	"io"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -137,7 +137,6 @@ func (s *TPM) loadSealed(parent *object, pub *tpm2.TPMTPublic, blob []byte) ([]b
 }
 
 // cmdUnseal implements TPM2_Unseal (Part 3 §12.7).
-// Release the sealed data only after validating the object and authorization.
 func cmdUnseal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if len(c.params) != 0 {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: unexpected Unseal parameters")

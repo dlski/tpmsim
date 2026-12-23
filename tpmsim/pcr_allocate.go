@@ -1,17 +1,16 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
 // pcrSelectMax is PCR_SELECT_MAX for this profile's 24 PCRs.
 const pcrSelectMax = (pcrCount + 7) / 8
 
-// supportedPCRBanks returns the PCR banks this profile can allocate, in the
-// canonical order the reference reports them.
+// supportedPCRBanks lists allocatable banks in capability order.
 func supportedPCRBanks() []tpm2.TPMAlgID {
 	return []tpm2.TPMAlgID{
 		tpm2.TPMAlgSHA1,
@@ -82,15 +81,11 @@ func (a pcrAllocation) build() []*pcrBank {
 	return banks
 }
 
-// pcrAllocateSelection is one structurally valid input row.
 type pcrAllocateSelection struct {
 	alg  tpm2.TPMAlgID
 	mask [pcrSelectMax]byte
 }
 
-// parsePCRAllocateSelection reads TPML_PCR_SELECTION with the reference's
-// limits: count is bounded by the implemented PCR banks, and sizeofSelect by
-// PCR_SELECT_MIN..PCR_SELECT_MAX.
 func parsePCRAllocateSelection(c *cmdCtx) ([]pcrAllocateSelection, error) {
 	if c.p.Remaining() < 4 {
 		return nil, wire.ParamError(tpm2.TPMRCInsufficient, 1)
@@ -164,10 +159,9 @@ func pcrAllocateSize(active [4]bool) uint32 {
 }
 
 // cmdPCRAllocate implements TPM2_PCR_Allocate (Part 3 §22.5).
-// Validate the platform handle and whole request, merge each named bank into
-// the persisted allocation (full bank selects, zero removes, omitted preserves,
-// duplicate last wins), require SHA-256, commit atomically, and report limits.
-// The new banks take effect on the next CLEAR reset, not in active startup PCR banks now.
+// Omitted banks keep their allocation. The last entry for a repeated bank
+// wins. Changes take effect at Startup(CLEAR), leaving the active banks
+// intact.
 func cmdPCRAllocate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.handles[0] != tpm2.TPMRHPlatform {
 		return nil, nil, wire.HandleError(tpm2.TPMRCValue, 1)
@@ -198,7 +192,6 @@ func cmdPCRAllocate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.Errorf(tpm2.TPMRCPCR, "tpmsim: SHA-256 PCR bank is required")
 	}
 
-	// Commit the canonical bank list in one assignment.
 	var banks []uint16
 	for i, alg := range supportedPCRBanks() {
 		if active[i] {
@@ -207,7 +200,6 @@ func cmdPCRAllocate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	}
 	s.device.allocation = pcrAllocation{Banks: banks}
 
-	// Report limits and space use from the committed allocation.
 	var allBanks [4]bool
 	for i := range allBanks {
 		allBanks[i] = true

@@ -3,12 +3,12 @@ package tpmsim
 import (
 	"bytes"
 
-	"example.org/tpmsim/internal/policy"
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/policy"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 

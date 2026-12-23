@@ -3,17 +3,15 @@ package tpmsim
 import (
 	"sort"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// algProperty is one TPMS_ALG_PROPERTY the TPM reports.
 type algProperty struct {
 	Alg  tpm2.TPMAlgID
 	Attr uint32
 }
 
-// algTable mirrors the algorithm table of the reference implementation.
 var algTable = []algProperty{
 	{tpm2.TPMAlgRSA, 0x00000009},
 	{tpm2.TPMAlgSHA1, 0x00000004},
@@ -47,20 +45,15 @@ var algTable = []algProperty{
 
 var platformCurves = [...]tpm2.TPMECCCurve{tpm2.TPMECCNistP256, tpm2.TPMECCNistP384, tpm2.TPMECCNistP521}
 
-// tpmProperty is one TPMS_TAGGED_PROPERTY the TPM reports.
 type tpmProperty struct {
 	ID    uint32
 	Value uint32
 }
 
-// maxCapHandles is MAX_CAP_HANDLES: the most handles one TPM_CAP_HANDLES
-// response can carry, derived the way the reference derives it from the
-// capability buffer size.
+// Reserve four bytes each for the capability selector and list count.
 const maxCapHandles = (1024 - 4 - 4) / 4
 
-// permanentHandles are the permanent handles this TPM implements, in
-// ascending order, which is the order the reference's NextPermanentHandle
-// scans them in.
+// Keep permanent handles in ascending order for pagination.
 var permanentHandles = []tpm2.TPMHandle{
 	tpm2.TPMRHOwner,
 	tpm2.TPMRHNull,
@@ -92,11 +85,17 @@ func platformAlgorithm(id tpm2.TPMAlgID) bool {
 	return false
 }
 
-// capability builds the capability data for a TPM2_GetCapability call.
 func (s *TPM) capability(cap tpm2.TPMCap, property, count uint32) (data []byte, more bool, err error) {
 	switch cap {
 	case tpm2.TPMCapCommands:
 		data, more := commandPage(s.derived.commandList, property, count)
+		return data, more, nil
+
+	case tpm2.TPMCapAuditCommands:
+		if !s.profile.platform {
+			return []byte{0, 0, 0, 0}, false, nil
+		}
+		data, more := s.device.commandAudit.page(property, count)
 		return data, more, nil
 
 	case tpm2.TPMCapAlgs:
@@ -187,12 +186,9 @@ func (s *TPM) capability(cap tpm2.TPMCap, property, count uint32) (data []byte, 
 	}
 }
 
-// capabilityHandles pages the handles of one handle namespace. property is the
-// full 32-bit starting handle: the namespace is its high byte and the lower
-// bound is inclusive inside that namespace. It mirrors the reference's
-// PCRCapGetHandles, PermanentCapGetHandles, ObjectCapGetLoaded, NvCapGetIndex
-// and SessionCapGetLoaded, including their MoreData rule: MoreData is set when
-// an eligible handle remains after the page is full.
+// capabilityHandles interprets the high byte of property as the namespace and
+// the full handle as an inclusive lower bound. MoreData requires at least one
+// eligible handle beyond this page.
 func (s *TPM) capabilityHandles(property, count uint32) ([]tpm2.TPMHandle, bool, error) {
 	if count > maxCapHandles {
 		count = maxCapHandles
@@ -200,12 +196,10 @@ func (s *TPM) capabilityHandles(property, count uint32) ([]tpm2.TPMHandle, bool,
 	var eligible []tpm2.TPMHandle
 	switch tpm2.TPMHT(property >> 24) {
 	case tpm2.TPMHTPCR:
-		// PCRCapGetHandles scans from the low 24 bits of the property.
 		for i := property & 0x00FFFFFF; i < pcrCount; i++ {
 			eligible = append(eligible, tpm2.TPMHandle(i))
 		}
 	case tpm2.TPMHTPermanent:
-		// NextPermanentHandle clamps anything below the range up to its start.
 		start := property
 		if start < uint32(tpm2.TPMRHOwner) {
 			start = uint32(tpm2.TPMRHOwner)
@@ -237,8 +231,8 @@ func (s *TPM) capabilityHandles(property, count uint32) ([]tpm2.TPMHandle, bool,
 		}
 		sort.Slice(eligible, func(i, j int) bool { return eligible[i] < eligible[j] })
 	case tpm2.TPMHTNVIndex:
-		// Part 3 §30.2 lists defined indices. Resource lookup separately
-		// checks whether the hierarchy permits use of a listed index.
+		// Part 3 §30.2. Include defined indices even when their
+		// hierarchy is disabled.
 		for n := range s.device.nv.all() {
 			if uint32(n.Index) >= property {
 				eligible = append(eligible, n.Index)
@@ -267,8 +261,6 @@ func (s *TPM) capabilityHandles(property, count uint32) ([]tpm2.TPMHandle, bool,
 		}
 		sort.Slice(eligible, func(i, j int) bool { return eligible[i]&0xffffff < eligible[j]&0xffffff })
 	default:
-		// The reference refuses a property whose high byte is not a handle
-		// namespace it pages.
 		return nil, false, wire.ParamError(tpm2.TPMRCHandle, 2)
 	}
 	more := uint32(len(eligible)) > count
@@ -348,8 +340,8 @@ func (s *TPM) tpmProperties() []tpmProperty {
 		{0x210, uint32(limits.intervalMS / 1000)}, // TPM_PT_LOCKOUT_INTERVAL, seconds
 		{0x211, uint32(limits.recoveryMS / 1000)}, // TPM_PT_LOCKOUT_RECOVERY, seconds
 		{0x212, 0},
-		{0x213, 0},
-		{0x214, 0},
+		{0x213, uint32(s.device.commandAudit.Counter >> 32)}, // TPM_PT_AUDIT_COUNTER_0
+		{0x214, uint32(s.device.commandAudit.Counter)},       // TPM_PT_AUDIT_COUNTER_1
 	}
 	if s.profile.platform {
 		s.platformProperties(props)

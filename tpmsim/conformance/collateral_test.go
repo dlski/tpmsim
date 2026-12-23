@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 )
 
 func TestIssuerAndRevocationList(t *testing.T) {

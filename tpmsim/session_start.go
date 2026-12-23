@@ -1,17 +1,15 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"io"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
 // cmdStartAuthSession implements TPM2_StartAuthSession (Part 3 §11.1).
-// Decode once, resolve the salt and bind inputs, then allocate one slot.
-// Only the handle and nonceTPM are returned to the caller.
 func cmdStartAuthSession(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !s.profile.platform && (c.handles[0] != tpm2.TPMRHNull || c.handles[1] != tpm2.TPMRHNull) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 1)

@@ -3,9 +3,9 @@ package tpmsim
 import (
 	"bytes"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -16,15 +16,15 @@ type policyAssertions struct {
 	AuthValue      bool
 	Password       bool
 	Locality       uint8
+	PPRequired     bool
 	NameHash       []byte
 	TemplateHash   []byte
 	NVWritten      bool
 	NVWrittenState bool
 }
 
-// extendPolicyAssertion hashes one assertion into the session using its own
-// authentication hash. The caller updates the restriction state only after
-// this succeeds.
+// extendPolicyAssertion updates the session digest. Commit the corresponding
+// restriction only after this succeeds.
 func extendPolicyAssertion(ps *session, cc tpm2.TPMCC, body []byte) error {
 	next := tpmalg.Digest(ps.Hash, concat(ps.Digest, policyCC(cc), body))
 	if next == nil {
@@ -210,6 +210,25 @@ func cmdPolicyLocality(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, nil, nil
 }
 
+// cmdPolicyPhysicalPresence implements TPM2_PolicyPhysicalPresence (Part 3 §23.12).
+// Defer the presence check until authorization. The simulator has no asserted
+// presence signal.
+func cmdPolicyPhysicalPresence(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
+	ps, err := policySession(s, c.handles[0])
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
+	}
+	if err := extendPolicyAssertion(ps, tpm2.TPMCCPolicyPhysicalPresence, nil); err != nil {
+		return nil, nil, err
+	}
+	ps.Assertions.PPRequired = true
+	s.obs.tracePolicyDigest(ps)
+	return nil, nil, nil
+}
+
 // cmdPolicyNVWritten implements TPM2_PolicyNvWritten (Part 3 §23.20).
 // TPMI_YES_NO is restricted to 0/1; repeated equal values extend the digest,
 // and a conflicting value is reported against writtenSet.
@@ -254,6 +273,9 @@ func (s *TPM) checkAssertions(c *cmdCtx, ps *session, h tpm2.TPMHandle, position
 		} else {
 			return wire.Errorf(tpm2.TPMRCLocality, "tpmsim: extended locality does not match locality 0")
 		}
+	}
+	if a.PPRequired {
+		return wire.SessionError(tpm2.TPMRCPP, position)
 	}
 	if len(a.NameHash) != 0 {
 		hash, ok := tpmalg.CryptoHash(ps.Hash)

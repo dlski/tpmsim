@@ -3,26 +3,21 @@ package tpmsim
 import (
 	"bytes"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// This file owns the platform-only attestation and credential commands added
-// beyond the original enrollment profile: TPM2_CertifyCreation, TPM2_GetTime
-// and TPM2_MakeCredential. They reuse the shared attestation envelope and
-// signer, the creation ticket helper and the software credential helper.
-
 const (
-	// TPM2B_DATA holds a TPMT_HA-sized buffer, and TPM2B_NAME holds a
-	// TPMU_NAME-sized buffer. Both caps follow the reference unmarshallers.
+	// TPM2B_DATA and TPM2B_NAME are bounded by TPMT_HA and TPMU_NAME
+	// respectively.
 	maxAttestExtraData = 66
 	maxAttestExtraName = 66
 )
 
-// attestExtraRead2B reads a TPM2B with the reference's maximum size and wraps
-// truncation or oversize in the parameter index of the field.
+// attestExtraRead2B attributes size and truncation errors to the supplied
+// parameter.
 func attestExtraRead2B(r *wire.Reader, limit, param int) ([]byte, error) {
 	if r.Remaining() < 2 {
 		return nil, wire.ParamError(tpm2.TPMRCInsufficient, param)
@@ -37,10 +32,8 @@ func attestExtraRead2B(r *wire.Reader, limit, param int) ([]byte, error) {
 	return append([]byte(nil), r.Take(n)...), nil
 }
 
-// attestExtraParseScheme reads a TPMT_SIG_SCHEME at param. It accepts the
-// HMAC and ECDAA selectors that the reference unmarshaller knows about so a
-// NULL sign handle can ignore a valid but unsupported requested scheme; a
-// real signer then resolves or refuses that scheme explicitly.
+// Parse HMAC and ECDAA even for a NULL signer. A NULL signer can ignore a
+// well-formed scheme. A real signer must support it.
 func attestExtraParseScheme(r *wire.Reader, param int) (tpm2.TPMTSigScheme, error) {
 	if r.Remaining() < 2 {
 		return tpm2.TPMTSigScheme{}, wire.ParamError(tpm2.TPMRCInsufficient, param)
@@ -85,9 +78,6 @@ func attestExtraParseScheme(r *wire.Reader, param int) (tpm2.TPMTSigScheme, erro
 	}
 }
 
-// attestExtraReadCreationTicket reads a TPMT_TK_CREATION at parameter 4 and
-// enforces the creation tag and the hierarchy choices of the reference
-// unmarshaller.
 func attestExtraReadCreationTicket(r *wire.Reader) (tpm2.TPMTTKCreation, error) {
 	var tk tpm2.TPMTTKCreation
 	if r.Remaining() < 2 {
@@ -189,9 +179,8 @@ func (s *TPM) attestExtraSign(signer *object, sc signScheme, attest []byte) ([]b
 }
 
 // cmdCertifyCreation implements TPM2_CertifyCreation (Part 3 §18.3).
-// Validate the signing handle and scheme, verify the creation ticket over the
-// certified object's Name and the supplied creationHash, then attest the
-// object Name and creationHash.
+// The creation ticket must bind the supplied creationHash to the object's
+// Name.
 func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	certified, err := attestExtraObject(s, c.handles[1], 2)
 	if err != nil {
@@ -239,9 +228,7 @@ func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdGetTime implements TPM2_GetTime (Part 3 §18.7).
-// The privacy administrator is the endorsement hierarchy. Validate the signing
-// handle and scheme, then attest the elapsed power-on time, clock information
-// and firmware version.
+// The endorsement hierarchy acts as privacy administrator.
 func cmdGetTime(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.handles[0] != tpm2.TPMRHEndorsement {
 		return nil, nil, wire.HandleError(tpm2.TPMRCValue, 1)
@@ -278,9 +265,7 @@ func cmdGetTime(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdMakeCredential implements TPM2_MakeCredential (Part 3 §12.6).
-// The loaded handle must be an asymmetric restricted decryption key and the
-// credential may not exceed its Name digest, then the software credential
-// helper produces the ID object and encrypted secret.
+// The key's Name algorithm bounds the credential size.
 func cmdMakeCredential(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	key, err := attestExtraObject(s, c.handles[0], 1)
 	if err != nil {

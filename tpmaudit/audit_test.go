@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func TestAuditRoutes(t *testing.T) {

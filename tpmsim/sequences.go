@@ -3,13 +3,12 @@ package tpmsim
 import (
 	"hash"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// maxSequenceBuffer is the reference's MAX_DIGEST_BUFFER, the largest
-// TPM2B_MAX_BUFFER a sequence command accepts.
+// TPM2B_MAX_BUFFER capacity for sequence commands.
 const maxSequenceBuffer = 1024
 
 // sequenceState is the streaming state of a hash or event sequence object.
@@ -23,7 +22,7 @@ type sequenceState struct {
 
 	banks []sequenceBank // event sequence state, one per active PCR bank
 
-	firstBlock bool // reference ticket-safe check is only for the first block
+	firstBlock bool // only the first block determines ticket eligibility
 	ticketSafe bool
 }
 
@@ -104,15 +103,14 @@ func sequenceB2(p *wire.Reader, limit, param int) ([]byte, error) {
 	return append([]byte(nil), b...), nil
 }
 
-// sequenceTicketSafe mirrors the reference TicketIsSafe: a block shorter than
-// TPM_GENERATED_VALUE or beginning with it is not safe for a ticket.
+// A first block too short to rule out TPM_GENERATED_VALUE cannot qualify for a
+// ticket.
 func sequenceTicketSafe(data []byte) bool {
 	return len(data) >= 4 && !isGeneratedPrefix(data)
 }
 
 // cmdHashSequenceStart implements TPM2_HashSequenceStart (Part 3 §17.4).
-// Parse the auth value and algorithm, allocate a sequence slot, and return its
-// transient handle. TPM_ALG_NULL starts an event sequence.
+// TPM_ALG_NULL starts an event sequence.
 func cmdHashSequenceStart(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	auth, err := sequenceB2(c.p, maxDigestSize, 1)
 	if err != nil {
@@ -140,8 +138,6 @@ func cmdHashSequenceStart(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdSequenceUpdate implements TPM2_SequenceUpdate (Part 3 §17.7).
-// Validate the handle and buffer first, then stream the block into either the
-// one hash algorithm or every active PCR bank of an event sequence.
 func cmdSequenceUpdate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	buffer, err := sequenceB2(c.p, maxSequenceBuffer, 1)
 	if err != nil {
@@ -169,8 +165,7 @@ func cmdSequenceUpdate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdSequenceComplete implements TPM2_SequenceComplete (Part 3 §17.8).
-// Only a hash sequence can complete here. Finalize the stream, apply the
-// reference first-block ticket rule, and release the sequence on success.
+// Event sequences require EventSequenceComplete.
 func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	buffer, err := sequenceB2(c.p, maxSequenceBuffer, 1)
 	if err != nil {

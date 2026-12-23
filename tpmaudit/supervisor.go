@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 // supervisorView joins one public snapshot to a bounded trace. The simulator
@@ -225,14 +225,17 @@ func policyRestrictions(s inspect.Session) []string {
 	if s.Locality != 0 {
 		fields = append(fields, fmt.Sprintf("Locality 0x%02x", s.Locality))
 	}
+	if s.RequiresPhysicalPresence {
+		fields = append(fields, "Physical presence required")
+	}
 	if s.ChecksNVWritten {
 		fields = append(fields, yesNo(s.NVWritten, "NV must be written", "NV must be unwritten"))
 	}
 	return fields
 }
 
-// Capture is atomic on tpmsim. A split source may turn over between reads,
-// or return a page with no stream identity. Never join by cursor alone.
+// Separate reads can straddle a stream change. A cursor alone cannot establish
+// that the history belongs to this snapshot.
 func (sv *supervisorView) timeline(obs inspect.Observation, p inspect.Page, state string) {
 	switch {
 	case state == "disabled":
@@ -269,19 +272,6 @@ func (sv *supervisorView) timeline(obs inspect.Observation, p inspect.Page, stat
 	}
 }
 
-func refusalReason(result string, changed bool) string {
-	switch {
-	case result == "TPM_RC_REFERENCE_H0":
-		return "The first handle refers to an object or session that is not loaded. Check earlier flushes and resets."
-	case result == "TPM_RC_NV_LOCKED":
-		return "A lock blocks this access. Read and write locks are independent."
-	case changed:
-		return "The response failed after recorded state changes."
-	default:
-		return ""
-	}
-}
-
 func describeEvent(r inspect.Record, stream string) supervisorEvent {
 	e := supervisorEvent{Cursor: r.Cursor, Operation: recordOperation(r), Link: fmt.Sprintf("/commands/%d?stream=%s", r.Cursor, url.QueryEscape(stream)), Truncated: r.Truncated}
 	switch {
@@ -292,7 +282,7 @@ func describeEvent(r inspect.Record, stream string) supervisorEvent {
 	default:
 		e.Failed = true
 		e.Result = rcLabel(r.RC)
-		e.Reason = refusalReason(e.Result, len(r.Effects) != 0)
+		e.Reason = refusalReason(r.RC, len(r.Effects) != 0)
 	}
 	var changes []string
 	for _, effect := range r.Effects {

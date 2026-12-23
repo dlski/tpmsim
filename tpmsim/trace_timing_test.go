@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func checkHostTiming(t *testing.T, records []inspect.Record) {

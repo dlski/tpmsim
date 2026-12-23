@@ -1,6 +1,6 @@
 # tpmsim library
 
-This directory is the complete `example.org/tpmsim` Go module. It runs in process without cgo, a server or a physical TPM. The module path is temporary. Use synthetic data and trusted state images.
+This directory is the complete `github.com/dlski/tpmsim/tpmsim` Go module. It runs in process without cgo, a server or a physical TPM. Use synthetic data and trusted state images.
 
 ```sh
 GOWORK=off CGO_ENABLED=0 go test ./...

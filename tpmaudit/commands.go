@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func parseFilters(q url.Values) (filterSpec, []string) {
@@ -30,7 +30,6 @@ func parseFilters(q url.Values) (filterSpec, []string) {
 		f.form.Result = "error"
 	case "":
 	default:
-		// Ignore unrecognized values with a safe notice.
 		f.form.Result = ""
 	}
 	var notices []string

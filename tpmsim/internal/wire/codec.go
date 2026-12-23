@@ -7,8 +7,8 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// Reader reads TPM wire values from a byte slice. A read past the end records
-// TPM_RC_COMMAND_SIZE; the caller checks Err after parsing.
+// Reader records TPM_RC_COMMAND_SIZE on a read past the end. Check Err before
+// using the decoded values.
 type Reader struct {
 	b   []byte
 	off int
@@ -25,6 +25,8 @@ func (r *Reader) Fail() {
 	}
 }
 
+// Take advances by n bytes and returns a view into the input. On failure it
+// records a size error and leaves the offset unchanged.
 func (r *Reader) Take(n int) []byte {
 	if n < 0 || r.Remaining() < n {
 		r.Fail()
@@ -61,16 +63,18 @@ func (r *Reader) U32() uint32 {
 
 func (r *Reader) Handle() tpm2.TPMHandle { return tpm2.TPMHandle(r.U32()) }
 
-// TPM2B reads a TPM2B and returns its buffer.
+// TPM2B returns a view of the payload in the input buffer.
 func (r *Reader) TPM2B() []byte {
 	n := int(r.U16())
 	return r.Take(n)
 }
 
-// Rest returns the unread bytes.
+// Rest returns a view of the unread input bytes.
 func (r *Reader) Rest() []byte { return r.b[r.off:] }
 
-// Public reads a TPM2B_PUBLIC and unmarshals its TPMT_PUBLIC.
+// Public reads a TPM2B_PUBLIC. Decode and length mismatches identify parameter
+// 2. Detecting trailing bytes relies on go-tpm preserving the size of a valid
+// TPMT_PUBLIC when re-encoding it.
 func (r *Reader) Public() (*tpm2.TPMTPublic, error) {
 	n := int(r.U16())
 	if r.err != nil {
@@ -99,7 +103,7 @@ func (w *Writer) U32(v uint32) { w.b = binary.BigEndian.AppendUint32(w.b, v) }
 func (w *Writer) U64(v uint64) { w.b = binary.BigEndian.AppendUint64(w.b, v) }
 func (w *Writer) Raw(b []byte) { w.b = append(w.b, b...) }
 
-// TPM2B writes a TPM2B.
+// TPM2B writes a two-byte size and payload. The length must fit in a uint16.
 func (w *Writer) TPM2B(b []byte) {
 	w.U16(uint16(len(b)))
 	w.Raw(b)
@@ -108,6 +112,7 @@ func (w *Writer) TPM2B(b []byte) {
 // Public writes a TPM2B_PUBLIC.
 func (w *Writer) Public(p *tpm2.TPMTPublic) { w.TPM2B(tpm2.Marshal(*p)) }
 
+// Bytes aliases the writer's buffer. Copy it before modifying it independently.
 func (w *Writer) Bytes() []byte { return w.b }
 
 // Err returns the first read failure, or nil if all fields were available.

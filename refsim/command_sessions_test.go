@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm-tools/simulator"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
@@ -93,7 +93,6 @@ func TestPlatformParameterProtection(t *testing.T) {
 	}
 }
 
-// go-tpm v0.9.8 has a command code but no typed GetTestResult command.
 func protectedTestResult(tr transport.TPM, a tpm2.Session) error {
 	const cc = tpm2.TPMCCGetTestResult
 	if err := a.NewNonceCaller(); err != nil {

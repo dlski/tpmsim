@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 // Only the interactive view needs scripts. Existing dashboard routes retain

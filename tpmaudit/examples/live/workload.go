@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"math/big"
 
-	"example.org/tpmsim/tpmaudit/internal/enrollment"
+	"github.com/dlski/tpmsim/tpmaudit/internal/enrollment"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )

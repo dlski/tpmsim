@@ -3,8 +3,8 @@ package tpmsim
 import (
 	"bytes"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -38,10 +38,8 @@ func changeAuthPublicIdentity(o *object) bool {
 }
 
 // cmdObjectChangeAuth implements TPM2_ObjectChangeAuth (Part 3 §12.8).
-// Validate the object, its parent chain and the new authorization value, then
-// return a newly wrapped private area for the same public identity. The loaded
-// object is not modified; the new authorization applies when the returned
-// private area is loaded.
+// The new authorization takes effect on loading the returned private area. The
+// loaded object retains its current authorization.
 func cmdObjectChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !changeAuthObjectHandle(c.handles[0]) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCValue, 1)
@@ -58,7 +56,6 @@ func cmdObjectChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 
-	// Read the complete parameter area before changing any state.
 	auth, err := wire.ReadAuthValue(c.p, 1)
 	if err != nil {
 		return nil, nil, err
@@ -118,9 +115,8 @@ func cmdObjectChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdNVChangeAuth implements TPM2_NV_ChangeAuth (Part 3 §31.15).
-// Authorization for an NV index is the ADMIN policy role handled by the central
-// session layer. Validate the complete parameter area and size before
-// replacing the stored authValue, leaving the index data and attributes intact.
+// Requires ADMIN policy authorization. Changing authValue preserves the index
+// data and public Name.
 func cmdNVChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	n := s.device.nv.lookup(c.handles[0])
 	if n == nil || n.Public == nil || n.Public.NVIndex != tpm2.TPMIRHNVIndex(c.handles[0]) {

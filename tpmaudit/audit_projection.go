@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 // auditEvent is the public, secret-free projection of one traced record.
@@ -21,7 +21,6 @@ type auditEvent struct {
 	Handles, Sessions, Effects, Faults, Refs           []string
 }
 
-// auditItem is one row in the snapshot projection.
 type auditItem struct {
 	Attributes                                       *auditAttributes `json:",omitempty"`
 	PCR                                              *auditPCR        `json:",omitempty"`
@@ -73,7 +72,7 @@ func projectEvent(r inspect.Record) auditEvent {
 		} else {
 			ev.Result = rcLabel(r.RC)
 			ev.Failed = true
-			ev.Reason = refusalReason(ev.Result, len(r.Effects) != 0)
+			ev.Reason = refusalReason(r.RC, len(r.Effects) != 0)
 		}
 	}
 	if r.HostTiming && r.HostStartNS >= 0 && r.HostDurationNS >= 0 {
@@ -99,8 +98,7 @@ func projectEvent(r inspect.Record) auditEvent {
 	return ev
 }
 
-// Preserve capture order for each resource class except PCRs. External
-// sources may interleave banks or return their indices out of order.
+// Sort PCRs explicitly so the viewer can accept interleaved or sparse banks.
 func projectItems(s inspect.Snapshot) []auditItem {
 	items := []auditItem{projDeviceItem(s)}
 	for _, o := range s.Persistent.Objects {

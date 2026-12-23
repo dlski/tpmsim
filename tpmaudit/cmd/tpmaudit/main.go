@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/inspect"
-	"example.org/tpmsim/tpmaudit"
-	"example.org/tpmsim/tpmaudit/internal/enrollment"
+	"github.com/dlski/tpmsim/tpmaudit"
+	"github.com/dlski/tpmsim/tpmaudit/internal/enrollment"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )

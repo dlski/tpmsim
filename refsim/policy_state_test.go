@@ -62,8 +62,6 @@ func readPolicyStateDigest(t *testing.T, tr transport.TPM, sess tpm2.TPMHandle) 
 	return out
 }
 
-// go-tpm v0.9.8 has command codes but no typed PolicyPassword, PolicyLocality
-// or PolicyRestart commands.
 func sendPolicyWithoutAuth(t *testing.T, tr transport.TPM, cc tpm2.TPMCC, sess tpm2.TPMHandle, params []byte) {
 	t.Helper()
 	if rc := policyResult(t, tr, cc, sess, params); rc != 0 {

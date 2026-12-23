@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -86,9 +86,8 @@ func TestActivateCredentialFailureCodes(t *testing.T) {
 	}
 	check(t, "rsa/wrong-ak-name", ekRSA, idOther, encOther, 0x1df)
 
-	// A restricted signing key in the keyHandle slot is not a decryption key.
-	// The reference answers TPM_RC_TYPE against handle 2 (0x28a) before it
-	// decrypts the secret, with no parameter index for the blob or secret.
+	// A signing key in keyHandle must fail on handle 2 (0x28a) before
+	// either malformed parameter can take precedence.
 	_, err = (tpm2.ActivateCredential{
 		ActivateHandle: akName,
 		KeyHandle:      tpm2.AuthHandle{Handle: otherAK.ObjectHandle, Name: otherAK.Name, Auth: tpm2.PasswordAuth(nil)},

@@ -29,7 +29,7 @@ Use the same reading test for other handlers. Preserve command-specific ordering
 
 ### Comments that help a reviewer
 
-Start a handler comment with its exact TPM name and Part 3 clause. Spend the next line on the decision a reader could miss. For example, the comment on `writeNV` explains why a data write changes a Name. Put a reference beside a non-obvious ordering rule or error selector. Keep long rationale and reference comparisons in the linked documentation.
+Start a handler comment with its exact TPM name and Part 3 clause. That line can stand alone. Add an explanation where a reader might miss a consequence, such as why the first write changes an NV index Name. Cite a specific clause or table when it clarifies an ordering rule or error selector. See the [comment guide](../architecture/comments.md) for examples of where these explanations belong.
 
 ## Decide what to share
 
@@ -64,9 +64,9 @@ There is no single `writableNV` decision for every operation. Follow [ordinary w
 
 ### How to read or introduce a helper
 
-- **Lookup or check.** Say what a successful result guarantees. A pointer returned by a lookup still refers to live state. Prefer names such as `lookupObject` and `checkExtendLocality`. Keep checks free of device effects. For a new call with an ambiguous boolean, prefer a named direction or role.
+- **Lookup or check.** Make the guarantee of a successful result clear through the name, type or a brief comment. A pointer returned by a lookup still refers to live state. Prefer names such as `lookupObject` and `checkExtendLocality`. Keep checks free of device effects. For a new call with an ambiguous boolean, prefer a named direction or role.
 - **Prepare.** Compute the next value or collect the inputs that could fail before changing the target. Keep the inputs explicit. Give preparation its own function when it clarifies ordering or has other callers.
-- **Apply.** Use a verb that names the effect. Document any non-obvious precondition, coupled fields, lifetime changes and trace effect. Keep the first change visible at the call site. When a helper can return an error, make clear what, if anything, has already changed.
+- **Apply.** Use a verb that names the effect. Explain preconditions, coupled changes or trace effects that the code leaves unclear. Keep the first change visible at the call site. When a helper can return an error, make clear what, if anything, has already changed.
 
 These are reading cues. A short action can perform a check or assignment inline. Preserve required effects on failure, such as [authorization failure accounting](../../tpmsim/dictionary_attack.go). A helper that performs accounting should make that effect explicit even when the command is refused.
 

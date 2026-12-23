@@ -9,8 +9,8 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// startKind names one TPM start transition. It is the only input the counter
-// and safety logic accepts, so every path that starts the TPM agrees.
+// startKind distinguishes transitions with different counter and clock safety
+// rules.
 type startKind int
 
 const (
@@ -23,8 +23,8 @@ const (
 // The null seed survives in-place platform restarts but never enters a host image.
 const nullSeedSize = 32
 
-// Every caller other than the host shortcuts has already accounted for time
-// at command entry or is opening a fresh instance.
+// start resets elapsed time. Account for any outstanding interval on a running
+// device before starting it again.
 func (s *TPM) start(kind startKind) error {
 	seed, err := s.startSeed(kind)
 	if err != nil {
@@ -86,6 +86,7 @@ func (s *TPM) commitStart(kind startKind, nullSeed []byte) {
 		s.startup.contexts = contextState{saved: make(map[tpm2.TPMHandle]savedSession)}
 		rand.Read(s.startup.contexts.epoch[:])
 		s.startup.sessionMS = 0
+		s.startup.commandAuditDigest = nil
 	}
 	s.startup.policyOriginMS = s.startup.sessionMS
 	s.startup.hier = hierarchyStartup{}
@@ -94,13 +95,13 @@ func (s *TPM) commitStart(kind startKind, nullSeed []byte) {
 	s.startup.objects = newObjectSlots()
 	s.startup.sessions = newSessionSlots()
 	s.startup.exclusiveAudit = 0
+
 	s.startup.started = true
 }
 
-// advanceClock folds elapsed wall time into the clock and the dictionary-attack
-// timers. It is called once per command and when saving device state. Inspection is passive.
-// The high-water mark in lastRun is never moved backwards, so a clock that runs
-// backwards leaves the counter unchanged and the lost time is not re-added.
+// advanceClock applies elapsed host time to Clock and dictionary-attack
+// recovery. Preserve the high-water mark across a backward clock jump so the
+// same interval cannot count twice.
 func (s *TPM) advanceClock() {
 	now := s.cfg.clock()
 	d := now.Sub(s.life.lastRun)

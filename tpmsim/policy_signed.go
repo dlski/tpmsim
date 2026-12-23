@@ -6,19 +6,17 @@ import (
 	"crypto/sha512"
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// authTimeoutResetBit is the MS reference TPM2B_TIMEOUT flag marking a ticket
-// that expires on TPM Reset. The ticket HMAC itself covers the
-// timeout without this vendor flag.
+// authTimeoutResetBit marks tickets that expire on TPM Reset. The timeout in
+// the ticket HMAC excludes this vendor flag.
 const authTimeoutResetBit = uint64(1) << 63
 
-// policySignedDigest extends a policy with the signed/secret authorization
-// identity and optional policyRef. The reference's CryptDigestUpdate2B appends
-// only the buffer bytes, never the TPM2B length prefix.
+// policySignedDigest uses the contents of authName and policyRef without their
+// TPM2B length prefixes.
 func policySignedDigest(alg tpm2.TPMAlgID, cc tpm2.TPMCC, state, authName, policyRef []byte) []byte {
 	first := tpmalg.Digest(alg, concat(state, policyCC(cc), authName))
 	if first == nil {
@@ -27,9 +25,8 @@ func policySignedDigest(alg tpm2.TPMAlgID, cc tpm2.TPMCC, state, authName, polic
 	return tpmalg.Digest(alg, concat(first, policyRef))
 }
 
-// policySignedAuthHash computes the digest a PolicySigned authorization signs:
-// H(nonceTPM || expiration || cpHashA || policyRef), using the signature hash
-// algorithm and raw field bytes, as the reference does.
+// policySignedAuthHash uses the signature hash over nonceTPM, expiration,
+// cpHashA and policyRef in wire order, without TPM2B lengths.
 func policySignedAuthHash(alg tpm2.TPMAlgID, nonceTPM, cpHashA, policyRef []byte, expiration int32) []byte {
 	h, ok := tpmalg.CryptoHash(alg)
 	if !ok {
@@ -45,9 +42,8 @@ func policySignedAuthHash(alg tpm2.TPMAlgID, nonceTPM, cpHashA, policyRef []byte
 	return d.Sum(nil)
 }
 
-// policyAuthTimeout is shared by PolicySigned and PolicySecret (Part 3
-// §23.2.2). A nonce binds expiration to the session start. Otherwise use
-// absolute seconds, retaining the current subsecond part as in ComputeAuthTimeout.
+// Part 3 §23.2.2. A nonce makes the deadline relative to the session start.
+// Absolute deadlines retain the current fraction of a second.
 func policyAuthTimeout(s *TPM, sess *session, expiration int32, nonceTPM []byte) uint64 {
 	if expiration == 0 {
 		return 0
@@ -70,9 +66,8 @@ func policyAuthTimeout(s *TPM, sess *session, expiration int32, nonceTPM []byte)
 	return origin + add
 }
 
-// policyAuthCheck applies the common nonce, timeout and cpHash/union checks of
-// PolicySigned and PolicyTicket. blameTimeout is parameter 4 for PolicySigned
-// and parameter 1 for PolicyTicket; cpHashA is always parameter 2.
+// blameTimeout is the one-based parameter position for timeout errors. cpHashA
+// occupies parameter 2 in both command layouts.
 func policyAuthCheck(s *TPM, sess *session, nonceTPM, cpHashA []byte, authTimeout uint64, blameTimeout int) error {
 	if len(nonceTPM) != 0 && !bytes.Equal(nonceTPM, sess.NonceTPM) {
 		return wire.ParamError(tpm2.TPMRCNonce, 1)
@@ -106,9 +101,8 @@ func policySignedAuthError(err error) error {
 	return wire.Errorf(wire.Format1(base, 1, 5), "%s", re.Error())
 }
 
-// parsePolicySignedSignature accepts the reference's TPM_ALG_NULL signature
-// shape for trial sessions, while using the shared signature parser for every
-// implemented asymmetric scheme. A real session rejects NULL afterwards.
+// Accept a NULL signature for trial sessions. A real policy requires a
+// signature.
 func parsePolicySignedSignature(r *wire.Reader) (parsedExternalSignature, error) {
 	if r.Remaining() < 2 {
 		r.Fail()
@@ -130,10 +124,8 @@ func parsePolicySignedSignature(r *wire.Reader) (parsedExternalSignature, error)
 	return sig, nil
 }
 
-// authTicket computes TPMT_TK_AUTH following the reference's TicketComputeAuth.
-// The fields are raw buffers (no TPM2B length prefixes); the epoch and reset
-// count are covered only for timed tickets, with the reset count additionally
-// bound when the timeout carries the expires-on-reset flag.
+// authTicket takes raw buffers without TPM2B lengths. Timed tickets bind the
+// epoch and, for expiry on reset, the reset count.
 func (s *TPM) authTicket(tag tpm2.TPMST, hier tpm2.TPMHandle, timeout uint64, expiresOnReset bool, cpHashA, policyRef, authName []byte) []byte {
 	mac := hmac.New(sha512.New, s.hierarchyProof(hier))
 	var two [2]byte
@@ -157,10 +149,8 @@ func (s *TPM) authTicket(tag tpm2.TPMST, hier tpm2.TPMHandle, timeout uint64, ex
 }
 
 // cmdPolicySigned implements TPM2_PolicySigned (Part 3 §23.3).
-// The subset covers real and trial sessions, positive/zero/negative expiration
-// with the simulator's millisecond policy clock, and real TPM_ST_AUTH_SIGNED
-// tickets for negative expiration. Trial sessions ignore nonce, command hash,
-// expiration and signature verification, and calculate the policy digest only.
+// A trial session only computes the digest. A negative expiration on a real
+// session requests an authorization ticket.
 func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	nonceTPM, err := policySecretB2(c.p, 1)
 	if err != nil {
@@ -238,7 +228,6 @@ func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	w.U32(uint32(ticketHier))
 	w.TPM2B(ticketDigest)
 
-	// Commit only after every check and response calculation succeeded.
 	ps.Digest = next
 	if len(cpHashA) != 0 {
 		ps.CPHash = append([]byte(nil), cpHashA...)
@@ -250,9 +239,8 @@ func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// parsePolicyTicketTimeout reads TPM2B_TIMEOUT. Sizes above eight bytes are a
-// parameter SIZE error during unmarshalling; shorter sizes are rejected by the
-// command body after the session type check.
+// parsePolicyTicketTimeout rejects oversized fields during decoding. Defer the
+// exact eight-byte check until after checking the session type.
 func parsePolicyTicketTimeout(r *wire.Reader) ([]byte, error) {
 	if r.Remaining() < 2 {
 		r.Fail()
@@ -273,10 +261,8 @@ func parsePolicyTicketTimeout(r *wire.Reader) ([]byte, error) {
 }
 
 // cmdPolicyTicket implements TPM2_PolicyTicket (Part 3 §23.5).
-// The subset validates real-Session tickets produced by PolicySigned
-// (TPM_ST_AUTH_SIGNED) and substitutes their timeout, cpHash and policyRef
-// extension. Trial sessions are refused, and the ticket's reset/time epoch
-// binding makes expires-on-reset tickets fail after TPM Reset.
+// The ticket tag selects the PolicySigned or PolicySecret digest update. Trial
+// sessions cannot redeem tickets.
 func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	timeoutBytes, err := parsePolicyTicketTimeout(c.p)
 	if err != nil {
@@ -346,7 +332,6 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported session hash algorithm")
 	}
 
-	// Commit only after the ticket, restrictions and digest all validated.
 	ps.Digest = next
 	if len(cpHashA) != 0 {
 		ps.CPHash = append([]byte(nil), cpHashA...)

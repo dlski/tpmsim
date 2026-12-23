@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -36,7 +36,6 @@ type command struct {
 	protection     uint8 // allowed TPM2B directions, selected by session attributes
 	responseHandle bool
 
-	// Remaining TPMA_CC attributes for capability discovery.
 	extensive bool
 	flushed   bool
 	writesNV  bool // includes potential updates, e.g. orderly state
@@ -55,7 +54,6 @@ func (c command) role(index int) authRole {
 
 func (c command) enabled(p Profile) bool { return !c.platform || p.platform }
 
-// commandName returns the specification name of cc.
 func commandName(cc tpm2.TPMCC) string {
 	if c, ok := commands[cc]; ok {
 		return c.name
@@ -63,12 +61,11 @@ func commandName(cc tpm2.TPMCC) string {
 	return fmt.Sprintf("TPM_CC_0x%08x", uint32(cc))
 }
 
-// handler runs one command's body. It returns the response handle bytes and
-// response parameter bytes.
+// A handler must finish decoding parameters before its first command-specific
+// state change. Return handles and parameters separately for response framing.
 type handler func(s *TPM, c *cmdCtx) (handles, params []byte, err error)
 
-// commands follows TCG Part 3 v185 section order, mirrored by docs/tcg/commands.md.
-// Dispatch, capability discovery and trace labels use these same entries.
+// commands is the source of command metadata in TCG Part 3 v185 order.
 var commands = map[tpm2.TPMCC]command{
 	// §9.3
 	tpm2.TPMCCStartup: {
@@ -309,6 +306,13 @@ var commands = map[tpm2.TPMCC]command{
 		sessionHandle: 3, protection: decryptParam | encryptParam,
 		run: cmdGetSessionAuditDigest,
 	},
+	// §18.6
+	tpm2.TPMCCGetCommandAuditDigest: {
+		name: "TPM2_GetCommandAuditDigest", platform: true, writesNV: true,
+		handles: 2, auth: []int{0, 1},
+		protection: decryptParam | encryptParam,
+		run:        cmdGetCommandAuditDigest,
+	},
 	// §18.7
 	tpm2.TPMCCGetTime: {
 		name: "TPM2_GetTime", platform: true,
@@ -329,6 +333,13 @@ var commands = map[tpm2.TPMCC]command{
 		handles: 1, auth: []int{0},
 		protection: decryptParam,
 		run:        cmdSign,
+	},
+	// §21.2
+	tpm2.TPMCCSetCommandCodeAuditStatus: {
+		name: "TPM2_SetCommandCodeAuditStatus", platform: true,
+		handles: 1, auth: []int{0},
+		writesNV: true,
+		run:      cmdSetCommandCodeAuditStatus,
 	},
 	// §22.2
 	tpm2.TPMCCPCRExtend: {
@@ -427,6 +438,13 @@ var commands = map[tpm2.TPMCC]command{
 		handles:       1,
 		sessionHandle: 1,
 		run:           cmdPolicyCommandCode,
+	},
+	// §23.12
+	tpm2.TPMCCPolicyPhysicalPresence: {
+		name: "TPM2_PolicyPhysicalPresence", platform: true,
+		handles:       1,
+		sessionHandle: 1,
+		run:           cmdPolicyPhysicalPresence,
 	},
 	// §23.13
 	tpm2.TPMCCPolicyCpHash: {
@@ -687,6 +705,14 @@ var commands = map[tpm2.TPMCC]command{
 		nvCommand: true, nvIndex: nvIndexHandle,
 		run: cmdNVWriteLock,
 	},
+	// §31.12
+	tpm2.TPMCCNVGlobalWriteLock: {
+		name: "TPM2_NV_GlobalWriteLock", platform: true,
+		handles: 1, auth: []int{0},
+		writesNV:  true,
+		nvCommand: true,
+		run:       cmdNVGlobalWriteLock,
+	},
 	// §31.13
 	tpm2.TPMCCNVRead: {
 		name:    "TPM2_NV_Read",
@@ -748,7 +774,6 @@ func nvIndexThird(handles []tpm2.TPMHandle, _ []byte) tpm2.TPMHandle {
 	return 0
 }
 
-// nvDefineIndex extracts publicInfo.nvIndex from TPM2_NV_DefineSpace parameters.
 func nvDefineIndex(_ []tpm2.TPMHandle, params []byte) tpm2.TPMHandle {
 	// auth (TPM2B) then publicInfo (TPM2B_NV_PUBLIC): size, nvIndex, ...
 	r := wire.NewReader(params)

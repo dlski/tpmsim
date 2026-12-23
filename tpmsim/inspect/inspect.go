@@ -1,6 +1,6 @@
-// Package inspect defines detached, secret-free data types for observing a
-// simulated TPM. It is a pure data package: it does not import the simulator,
-// go-tpm or HTTP, and every byte slice in a value is owned by the caller.
+// Package inspect defines detached, secret-free observations of a simulated
+// TPM. Callers own the returned byte slices. The data types are independent of
+// the simulator, client library and HTTP viewer.
 package inspect
 
 import "errors"
@@ -9,15 +9,15 @@ import "errors"
 // opened. Callers can recognise it with errors.Is.
 var ErrDisabled = errors.New("inspect: observation is disabled")
 
-// Session type values mirror TPM_SE without depending on go-tpm.
+// Session type values use the TPM_SE encoding.
 const (
 	SessionHMAC   uint16 = 0x00
 	SessionPolicy uint16 = 0x01
 	SessionTrial  uint16 = 0x03
 )
 
-// EKAlg identifies a manufactured low-range endorsement key. The values match
-// the simulator's EKAlg order: 0 is RSA-2048 (L-1), 1 is ECC P-256 (L-2).
+// EKAlg identifies a manufactured low-range endorsement key. Keep the numeric
+// values aligned with the simulator when adding templates.
 type EKAlg uint8
 
 const (
@@ -207,6 +207,7 @@ type Session struct {
 	RequiresPassword, RequiresAuthValue bool
 	HasNameHash, HasTemplateHash        bool
 	Locality                            uint8
+	RequiresPhysicalPresence            bool
 	ChecksNVWritten, NVWritten          bool
 	// Public assertions only. A zero value means the restriction is unset.
 	CommandCode, PCRCounter uint32

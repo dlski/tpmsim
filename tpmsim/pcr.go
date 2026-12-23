@@ -1,8 +1,8 @@
 package tpmsim
 
 import (
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -43,7 +43,6 @@ func pcrInit(i, size int) []byte {
 	return v
 }
 
-// bank returns the active PCR bank for alg.
 func (p *pcrState) bank(alg tpm2.TPMAlgID) *pcrBank {
 	for _, b := range p.banks {
 		if b.Alg == alg {
@@ -53,7 +52,6 @@ func (p *pcrState) bank(alg tpm2.TPMAlgID) *pcrBank {
 	return nil
 }
 
-// generation returns the current PCR update counter.
 func (p *pcrState) generation() uint32 { return p.counter }
 
 // changed advances the generation for a command that invalidates PCR policies
@@ -145,11 +143,8 @@ func (o *observationState) tracePCRChanges(changes []pcrChange) {
 	}
 }
 
-// digestFor computes the digest of every selected PCR of every selected
-// bank, in selection order, hashed with hashAlg. The reference's
-// PCRComputeCurrentDigest concatenates the values across all selections before
-// hashing, and hashes with the signing scheme's algorithm rather than the
-// bank's.
+// digestFor hashes the selected PCR values as one stream in selection order.
+// The operation supplies hashAlg independently of each bank's algorithm.
 func (p *pcrState) digestFor(sel tpm2.TPMLPCRSelection, hashAlg tpm2.TPMAlgID) []byte {
 	var concat []byte
 	for _, one := range sel.PCRSelections {

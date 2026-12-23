@@ -1,8 +1,8 @@
 package tpmsim
 
 import (
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -83,15 +83,12 @@ func (h hierarchyState) valid() bool {
 	return true
 }
 
-// clearDisabled reports whether TPM2_Clear is currently disabled by
-// TPM2_ClearControl.
 func (h *hierarchyState) clearDisabled() bool { return h.DisableClear }
 
-// setClearDisabled applies a validated TPM2_ClearControl value.
 func (h *hierarchyState) setClearDisabled(disabled bool) { h.DisableClear = disabled }
 
-// setAuth replaces one persistent hierarchy authValue. The caller validates
-// the handle and supplies an already normalized, owned value.
+// setAuth requires a valid persistent hierarchy handle and a normalized
+// authValue. It takes ownership of auth.
 func (h *hierarchyState) setAuth(handle tpm2.TPMHandle, auth []byte) {
 	switch handle {
 	case tpm2.TPMRHOwner:
@@ -103,8 +100,8 @@ func (h *hierarchyState) setAuth(handle tpm2.TPMHandle, auth []byte) {
 	}
 }
 
-// setPolicy replaces one persistent hierarchy policy. The caller validates
-// the digest/hash pair and supplies an owned digest.
+// setPolicy requires a valid persistent hierarchy handle and a matching digest
+// and hash algorithm. It takes ownership of the digest.
 func (h *hierarchyState) setPolicy(handle tpm2.TPMHandle, policy []byte, alg tpm2.TPMAlgID) {
 	switch handle {
 	case tpm2.TPMRHOwner:
@@ -134,7 +131,6 @@ func (h *hierarchyStartup) enabled(handle tpm2.TPMHandle) bool {
 	return false
 }
 
-// setEnabled updates the reset-scoped switch for enable.
 func (h *hierarchyStartup) setEnabled(enable tpm2.TPMHandle, on bool) {
 	disabled := !on
 	switch enable {
@@ -149,11 +145,10 @@ func (h *hierarchyStartup) setEnabled(enable tpm2.TPMHandle, on bool) {
 	}
 }
 
-// setPlatformAuth replaces the reset-scoped platform authValue with an
-// already normalized, owned value.
+// setPlatformAuth takes ownership of a normalized authValue for this startup.
 func (h *hierarchyStartup) setPlatformAuth(auth []byte) { h.PlatformAuth = auth }
 
-// setPlatformPolicy replaces the reset-scoped platform policy.
+// setPlatformPolicy takes ownership of the validated policy digest.
 func (h *hierarchyStartup) setPlatformPolicy(policy []byte, alg tpm2.TPMAlgID) {
 	h.PlatformPolicy, h.PlatformPolicyAlg = policy, alg
 }
@@ -213,8 +208,6 @@ func hierarchyAuthHandle(h tpm2.TPMHandle) bool {
 
 // cmdHierarchyChangeAuth implements TPM2_HierarchyChangeAuth (Part 3 §24.8).
 func cmdHierarchyChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	// Validate the hierarchy handle, then decode and size-check the new auth
-	// value before changing any credential.
 	h := c.handles[0]
 	if !hierarchyAuthHandle(h) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCValue, 1)
@@ -237,8 +230,6 @@ func cmdHierarchyChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 
 // cmdSetPrimaryPolicy implements TPM2_SetPrimaryPolicy (Part 3 §24.3).
 func cmdSetPrimaryPolicy(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	// Validate the handle and parse the complete policy/hash pair before
-	// checking the digest size against the algorithm.
 	h := c.handles[0]
 	if !hierarchyAuthHandle(h) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCValue, 1)
@@ -273,8 +264,8 @@ func cmdSetPrimaryPolicy(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, nil, nil
 }
 
-// hierarchyFlushObjects drops loaded objects belonging to a hierarchy that is
-// being disabled, matching ObjectFlushHierarchy in the reference.
+// hierarchyFlushObjects drops loaded objects belonging to the disabled
+// hierarchy.
 func (s *TPM) hierarchyFlushObjects(h tpm2.TPMHandle) {
 	for obj := range s.startup.objects.removeWhere(func(o *object) bool { return o.Hierarchy == h }) {
 		s.obs.traceFlushedObject(obj)

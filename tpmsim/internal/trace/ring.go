@@ -1,5 +1,5 @@
-// Package trace stores a bounded history for one simulator instance.
-// The device lock serializes access, including reservation through commit.
+// Package trace stores bounded histories. Access must be serialized, including
+// the entire interval from Reserve through Commit.
 package trace
 
 // Ring uses one-based cursors. The zero value disables tracing.
@@ -11,7 +11,7 @@ type Ring[T any] struct {
 	latest   uint64
 }
 
-// New allocates space for capacity records once at device open.
+// New allocates a ring for capacity records. Zero disables tracing.
 func New[T any](capacity int) Ring[T] { return Ring[T]{slots: make([]T, capacity)} }
 
 func (r *Ring[T]) Enabled() bool  { return len(r.slots) > 0 }
@@ -26,8 +26,8 @@ func (r *Ring[T]) Oldest() uint64 {
 	return r.latest - uint64(r.retained) + 1
 }
 
-// Reserve returns the slot the caller will overwrite in full. An enabled
-// ring must be committed before it is read again or another slot is reserved.
+// Reserve requires an enabled ring. Overwrite the returned slot in full and
+// Commit before reading the ring or reserving another slot.
 func (r *Ring[T]) Reserve() *T { return &r.slots[r.head] }
 
 // Commit advances the history and returns the completed record's cursor.

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func TestDemoEnrollmentLimitsAndLifetimes(t *testing.T) {

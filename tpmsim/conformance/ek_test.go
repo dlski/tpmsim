@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	legacy "github.com/google/go-tpm/legacy/tpm2"
 	"github.com/google/go-tpm/legacy/tpm2/credactivation"
 	"github.com/google/go-tpm/tpm2"

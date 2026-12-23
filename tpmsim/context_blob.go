@@ -8,7 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/gob"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 

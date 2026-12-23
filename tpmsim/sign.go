@@ -1,7 +1,7 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"crypto"
 	"crypto/ecdsa"
@@ -11,7 +11,7 @@ import (
 	"encoding/binary"
 	"io"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -22,8 +22,6 @@ type signScheme struct {
 	hash tpm2.TPMAlgID // never TPM_ALG_NULL once resolved
 }
 
-// isSignScheme reports whether alg is a signature scheme for keyType, the test
-// the reference's CryptIsAsymSignScheme performs.
 func isSignScheme(keyType, alg tpm2.TPMAlgID) bool {
 	switch keyType {
 	case tpm2.TPMAlgRSA:
@@ -37,7 +35,6 @@ func isSignScheme(keyType, alg tpm2.TPMAlgID) bool {
 	return false
 }
 
-// schemeHash extracts the hash algorithm from a TPMT_SIG_SCHEME.
 func schemeHash(s tpm2.TPMTSigScheme) tpm2.TPMAlgID {
 	switch s.Scheme {
 	case tpm2.TPMAlgRSASSA:
@@ -56,7 +53,6 @@ func schemeHash(s tpm2.TPMTSigScheme) tpm2.TPMAlgID {
 	return tpm2.TPMAlgNull
 }
 
-// keyScheme returns the default signature scheme recorded in a key template.
 func keyScheme(pub *tpm2.TPMTPublic) (alg, hash tpm2.TPMAlgID) {
 	var scheme tpm2.TPMIAlgSigScheme
 	var details *tpm2.TPMUAsymScheme
@@ -79,7 +75,6 @@ func keyScheme(pub *tpm2.TPMTPublic) (alg, hash tpm2.TPMAlgID) {
 	return scheme, asymSchemeHash(scheme, details)
 }
 
-// asymSchemeHash extracts the hash algorithm from a key template's scheme.
 func asymSchemeHash(alg tpm2.TPMIAlgSigScheme, d *tpm2.TPMUAsymScheme) tpm2.TPMAlgID {
 	switch alg {
 	case tpm2.TPMAlgRSASSA:
@@ -98,10 +93,8 @@ func asymSchemeHash(alg tpm2.TPMIAlgSigScheme, d *tpm2.TPMUAsymScheme) tpm2.TPMA
 	return tpm2.TPMAlgNull
 }
 
-// selectSignScheme resolves the signature scheme for a signing key, following
-// the reference's CryptSelectSignScheme: a key with no default scheme needs an
-// explicit one, a key with a default scheme accepts TPM_ALG_NULL and otherwise
-// requires the same scheme and hash.
+// selectSignScheme requires an explicit scheme if the key has no default.
+// Otherwise a non-NULL input must match both the default scheme and hash.
 func selectSignScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (signScheme, bool) {
 	objAlg, objHash := keyScheme(pub)
 	inHash := schemeHash(in)
@@ -122,7 +115,6 @@ func selectSignScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (signScheme, 
 	}
 }
 
-// signDigest signs an already computed digest with a resolved scheme.
 func signDigest(rng io.Reader, priv crypto.Signer, sc signScheme, digest []byte) ([]byte, error) {
 	h, ok := tpmalg.LookupHash(sc.hash)
 	if !ok {
@@ -164,13 +156,7 @@ func signDigest(rng io.Reader, priv crypto.Signer, sc signScheme, digest []byte)
 	return nil, wire.Errorf(tpm2.TPMRCScheme, "tpmsim: object has no signing key")
 }
 
-// hashCheckTicket computes a TPMT_TK_HASHCHECK digest, exactly as the
-// reference's TicketComputeHashCheck does:
-//
-//	HMAC_SHA512(proof, TPM_ST_HASHCHECK ‖ hashAlg ‖ TPM2B(digest))
-//
-// The ticket is computed over the *digest*, never over the hashed message, so
-// TPM2_Hash and TPM2_Sign share one contract.
+// hashCheckTicket covers the digest including its TPM2B length prefix.
 func (s *TPM) hashCheckTicket(hier tpm2.TPMHandle, hashAlg tpm2.TPMAlgID, digest []byte) []byte {
 	mac := hmac.New(sha512.New, s.hierarchyProof(hier))
 	var hdr [4]byte
@@ -184,10 +170,7 @@ func (s *TPM) hashCheckTicket(hier tpm2.TPMHandle, hashAlg tpm2.TPMAlgID, digest
 	return mac.Sum(nil)
 }
 
-// creationTicket computes a TPMT_TK_CREATION digest, following the
-// reference's TicketComputeCreation:
-//
-//	HMAC_SHA512(proof, TPM_ST_CREATION ‖ name ‖ creationHash)
+// creationTicket covers the raw Name and creation hash without TPM2B lengths.
 func (s *TPM) creationTicket(hier tpm2.TPMHandle, name, creationHash []byte) []byte {
 	mac := hmac.New(sha512.New, s.hierarchyProof(hier))
 	mac.Write([]byte{0x80, 0x21})
@@ -196,10 +179,8 @@ func (s *TPM) creationTicket(hier tpm2.TPMHandle, name, creationHash []byte) []b
 	return mac.Sum(nil)
 }
 
-// attestDigest computes the digest an attestation command signs: one hash of
-// the marshalled TPMS_ATTEST. The qualifying data is carried in the
-// attestation's extraData and is not folded into the digest, which is what the
-// reference implementation does (verified against it, see CONFORMANCE.md).
+// attestDigest hashes the marshaled TPMS_ATTEST once. The qualifying data is
+// already in extraData.
 func attestDigest(hashAlg tpm2.TPMAlgID, attest []byte) ([]byte, error) {
 	h, ok := tpmalg.LookupHash(hashAlg)
 	if !ok {
@@ -208,8 +189,6 @@ func attestDigest(hashAlg tpm2.TPMAlgID, attest []byte) ([]byte, error) {
 	return h.Digest(attest), nil
 }
 
-// isGeneratedPrefix reports whether data begins with TPM_GENERATED_VALUE, the
-// test the reference's TicketIsSafe performs.
 func isGeneratedPrefix(data []byte) bool {
 	return len(data) >= 4 && data[0] == 0xff && data[1] == 0x54 && data[2] == 0x43 && data[3] == 0x47
 }

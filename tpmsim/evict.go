@@ -1,11 +1,10 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// maxPersistentObjects is the simulator’s persistent-object capacity.
 const maxPersistentObjects = 64
 
 // persistentPlatformSplit starts the platform half of the persistent range.

@@ -1,4 +1,4 @@
-module example.org/tpmsim
+module github.com/dlski/tpmsim/tpmsim
 
 go 1.27
 

@@ -3,7 +3,7 @@ package tpmsim
 import (
 	"bytes"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -12,29 +12,22 @@ import (
 	"errors"
 	"math/big"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
-
-// Asymmetric command actions: RSA encryption/decryption and ECDH. The
-// standard library supplies the RSA padding/encryption operations and ECDH
-// scalar multiplication; this file only maps TPM schemes and wire types onto
-// them and applies the reference's key-usage rules.
 
 const (
 	// asymMaxRSABytes is MAX_RSA_KEY_BYTES for the largest key profile.
 	asymMaxRSABytes = 512
-	// asymMaxLabelBytes is sizeof(TPMT_HA), the reference bound for TPM2B_DATA.
+	// TPM2B_DATA has room for a TPMT_HA.
 	asymMaxLabelBytes = 66
 )
 
-// rsaDecryptScheme is a resolved TPMT_RSA_DECRYPT.
 type rsaDecryptScheme struct {
 	alg  tpm2.TPMAlgID // NULL, RSAES, or OAEP
 	hash tpm2.TPMAlgID // OAEP hash, otherwise NULL
 }
 
-// asymReadB2 reads a bounded TPM2B parameter.
 func asymReadB2(r *wire.Reader, maxBytes, param int) ([]byte, error) {
 	if r.Err() != nil {
 		return nil, r.Err()
@@ -54,7 +47,6 @@ func asymReadB2(r *wire.Reader, maxBytes, param int) ([]byte, error) {
 	return append([]byte(nil), r.Take(n)...), nil
 }
 
-// asymParseRSADecryptScheme reads a TPMT_RSA_DECRYPT from the wire.
 func asymParseRSADecryptScheme(r *wire.Reader) (rsaDecryptScheme, error) {
 	if r.Err() != nil {
 		return rsaDecryptScheme{}, r.Err()
@@ -82,8 +74,6 @@ func asymParseRSADecryptScheme(r *wire.Reader) (rsaDecryptScheme, error) {
 	}
 }
 
-// asymRSAPublicScheme returns the default decryption scheme in an RSA key's
-// public area.
 func asymRSAPublicScheme(pub *tpm2.TPMTPublic) (rsaDecryptScheme, bool) {
 	p, err := pub.Parameters.RSADetail()
 	if err != nil {
@@ -104,8 +94,8 @@ func asymRSAPublicScheme(pub *tpm2.TPMTPublic) (rsaDecryptScheme, bool) {
 	return rsaDecryptScheme{}, false
 }
 
-// asymResolveRSADecrypt chooses between the key default and the input scheme,
-// as CryptRsaSelectScheme does, and checks the padding is supported.
+// asymResolveRSADecrypt reconciles the requested padding with the key's
+// default.
 func asymResolveRSADecrypt(pub *tpm2.TPMTPublic, in rsaDecryptScheme) (rsaDecryptScheme, tpmalg.Hash, error) {
 	obj, ok := asymRSAPublicScheme(pub)
 	if !ok {
@@ -149,8 +139,6 @@ func asymRSAPublicKey(obj *object) (*rsa.PublicKey, error) {
 	return pub, nil
 }
 
-// asymRSAPrivateKey returns the private key and verifies it matches the public
-// area. A public-only object has no Priv and is refused for private actions.
 func asymRSAPrivateKey(obj *object) (*rsa.PrivateKey, error) {
 	priv, ok := obj.Priv.(*rsa.PrivateKey)
 	if !ok || priv == nil || priv.N == nil {
@@ -167,8 +155,7 @@ func asymRSAPrivateKey(obj *object) (*rsa.PrivateKey, error) {
 }
 
 // cmdRSAEncrypt implements TPM2_RSA_Encrypt (Part 3 §14.2).
-// Validate the public key, padding scheme and label; encrypt with the public
-// modulus without requiring a loaded private part.
+// A public-only key is sufficient.
 func cmdRSAEncrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	obj, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
@@ -180,7 +167,6 @@ func cmdRSAEncrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !obj.Public.ObjectAttributes.Decrypt {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	// Parse message, scheme and label in wire order before any action.
 	message, err := asymReadB2(c.p, asymMaxRSABytes, 1)
 	if err != nil {
 		return nil, nil, err
@@ -221,8 +207,6 @@ func cmdRSAEncrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdRSADecrypt implements TPM2_RSA_Decrypt (Part 3 §14.3).
-// Require an unrestricted decryption key, validate ciphertext size and scheme
-// before removing padding with the loaded private key.
 func cmdRSADecrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	obj, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
@@ -278,8 +262,7 @@ func cmdRSADecrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// asymCurve groups the standard-library representations of one supported NIST
-// curve and the KDF hash the reference reports in ECC_Parameters.
+// asymCurve pairs a supported curve with its ECC_Parameters KDF defaults.
 type asymCurve struct {
 	id       tpm2.TPMECCCurve
 	size     int
@@ -288,7 +271,6 @@ type asymCurve struct {
 	kdfHash  tpm2.TPMAlgID
 }
 
-// asymCurveByID maps the platform NIST curves to standard-library curves.
 func asymCurveByID(id tpm2.TPMECCCurve) (asymCurve, bool) {
 	switch id {
 	case tpm2.TPMECCNistP256:
@@ -301,7 +283,6 @@ func asymCurveByID(id tpm2.TPMECCCurve) (asymCurve, bool) {
 	return asymCurve{}, false
 }
 
-// asymECCCoord reads one TPM2B_ECC_PARAMETER bounded like the reference.
 func asymECCCoord(r *wire.Reader, param int) ([]byte, error) {
 	if r.Remaining() < 2 {
 		return nil, wire.ParamError(tpm2.TPMRCInsufficient, param)
@@ -316,7 +297,6 @@ func asymECCCoord(r *wire.Reader, param int) ([]byte, error) {
 	return append([]byte(nil), r.Take(n)...), nil
 }
 
-// asymParseECCPoint reads a TPM2B_ECC_POINT and checks its outer size.
 func asymParseECCPoint(r *wire.Reader, param int) (x, y []byte, err error) {
 	if r.Remaining() < 2 {
 		return nil, nil, wire.ParamError(tpm2.TPMRCInsufficient, param)
@@ -364,9 +344,8 @@ func asymECCPointKey(curve asymCurve, x, y []byte) (*ecdh.PublicKey, *big.Int, *
 	return pub, xi, yi, nil
 }
 
-// asymSharedPoint computes the shared point. crypto/ecdh provides the shared
-// secret (the X coordinate); the standard library's curve arithmetic provides
-// Y so the TPM2B_ECC_POINT has both coordinates as the reference emits them.
+// asymSharedPoint needs both coordinates for TPM2B_ECC_POINT. ECDH yields only
+// X, so compute Y separately.
 func asymSharedPoint(curve asymCurve, priv *ecdh.PrivateKey, peer *ecdh.PublicKey, peerX, peerY *big.Int) (x, y []byte, err error) {
 	secret, err := priv.ECDH(peer)
 	if err != nil {
@@ -387,7 +366,6 @@ func asymSharedPoint(curve asymCurve, priv *ecdh.PrivateKey, peer *ecdh.PublicKe
 	return secret, fixedY, nil
 }
 
-// asymWriteECCPoint writes a TPM2B_ECC_POINT.
 func asymWriteECCPoint(w *wire.Writer, x, y []byte) {
 	var point wire.Writer
 	point.TPM2B(x)
@@ -396,8 +374,7 @@ func asymWriteECCPoint(w *wire.Writer, x, y []byte) {
 }
 
 // cmdECDHKeyGen implements TPM2_ECDH_KeyGen (Part 3 §14.4).
-// Only the ECC public key is used: generate an ephemeral key and return both
-// the shared point and the ephemeral public point.
+// Only the public part of the supplied key is needed.
 func cmdECDHKeyGen(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	obj, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
@@ -447,8 +424,6 @@ func cmdECDHKeyGen(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdECDHZGen implements TPM2_ECDH_ZGen (Part 3 §14.5).
-// Require an unrestricted decryption ECC key and multiply the private scalar
-// by a validated input point.
 func cmdECDHZGen(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	obj, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
@@ -520,7 +495,6 @@ func asymFixedBytes(v *big.Int, size int) []byte {
 }
 
 // cmdECCParameters implements TPM2_ECC_Parameters (Part 3 §14.6).
-// Return the current curve parameters and reference KDF/sign defaults.
 func cmdECCParameters(_ *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()

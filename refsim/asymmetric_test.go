@@ -17,8 +17,7 @@ import (
 	"github.com/google/go-tpm/tpm2/transport"
 )
 
-// asymRawSend sends a command that go-tpm has no typed request for and returns
-// its full TPM_RC and successful response body.
+// asymRawSend preserves the full TPM_RC and the successful response body.
 func asymRawSend(t *testing.T, tr transport.TPM, cc tpm2.TPMCC, handles []tpm2.TPMHandle, params []byte) (tpm2.TPMRC, []byte) {
 	t.Helper()
 	rc, body := sendCommand(t, tr, cc, handles, nil, params)

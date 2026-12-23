@@ -1,18 +1,15 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// resumeSavedPCRs is the number of PCRs whose values the MS reference saves on
-// Shutdown(STATE) and restores on Startup(STATE). PCRs 0..15 are state-saved;
-// PCRs 16..23 are rebuilt at the startup locality.
+// On Resume, preserve PCRs 0 through 15 and rebuild the remaining registers at
+// the startup locality.
 const resumeSavedPCRs = 16
 
-// resumePCRExtendCounter reports whether rebuilding a non-saved PCR at startup
-// increments the PCR update counter. The reference's PCRChanged skips the TCB
-// group PCR 20..22; PCRs 16, 17, 18, 19 and 23 increment it.
+// Rebuilding PCRs 20 through 22 leaves the update counter unchanged.
 func resumePCRExtendCounter(pcr int) bool {
 	return pcr < 20 || pcr > 22
 }
@@ -43,11 +40,9 @@ func (p *pcrState) resume() {
 	p.counter += delta
 }
 
-// resume consumes a Shutdown(STATE) marker on this open simulator.
-// The dispatcher blocks intervening commands. A host image carries only
-// persistent state, so reopening an image always starts a new epoch.
+// resume requires a pending Shutdown(STATE) on the same open device. A
+// reopened image lacks the live state needed for Resume.
 func (s *TPM) resume() error {
-	// Reject wrong marker or profile before changing any device state.
 	if s.life.closed {
 		return ErrClosed
 	}

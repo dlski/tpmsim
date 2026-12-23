@@ -36,8 +36,8 @@ func (da *daState) failRecovery(limits daLimits) {
 	da.RecoveryRemaining = limits.recoveryMS
 }
 
-// advance applies elapsed milliseconds once to recovery and ordinary DA
-// timers. The caller samples the clock.
+// advance takes elapsed milliseconds since the previous update. Count each
+// interval once for both recovery and ordinary DA timers.
 func (da *daState) advance(elapsedMS uint64, limits daLimits, platform bool) {
 	if da.RecoveryRemaining > 0 {
 		if elapsedMS >= da.RecoveryRemaining {
@@ -62,8 +62,8 @@ func (da *daState) advance(elapsedMS uint64, limits daLimits, platform bool) {
 	}
 }
 
-// applyLimits rebases the elapsed portion of the current failure interval onto
-// the new limits and recomputes lockout. The caller stores the new configuration.
+// applyLimits preserves elapsed time in the current failure interval and
+// recomputes lockout. Persist the new limits separately.
 func (da *daState) applyLimits(old, next daLimits) {
 	elapsed := old.intervalMS - min(old.intervalMS, da.LockoutCounter)
 	da.LockoutCounter = next.intervalMS

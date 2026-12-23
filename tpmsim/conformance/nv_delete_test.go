@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -298,7 +298,7 @@ func TestNVDeleteDefinePolicyChecks(t *testing.T) {
 		})
 	}
 
-	// The reference allows POLICY_DELETE only on platform-created indices.
+	// POLICY_DELETE requires a platform-created index.
 	nvDeleteMustDefine(t, s, validPolicyDelete, tpm2.TPMRHPlatform, policyAttrs, policy, 8)
 	if !nvDeleteExists(s, validPolicyDelete) {
 		t.Fatal("valid platform POLICY_DELETE index is missing")

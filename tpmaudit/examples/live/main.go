@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/tpmaudit"
+	"github.com/dlski/tpmsim/tpmaudit"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2/transport"
 )
 
@@ -72,8 +72,8 @@ func run(ctx context.Context, open bool, interval time.Duration) error {
 		return err
 	}
 	if ctx.Err() == nil {
-		// Closing freezes the public state and stops the viewer polling. Keep
-		// serving this final capture until the user stops the HTTP server.
+		// Keep the final capture available over HTTP after closing the
+		// device.
 		if err := device.Close(); err != nil {
 			return err
 		}

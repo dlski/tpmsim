@@ -14,13 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/tpmsimtest"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/tpmsimtest"
 	"github.com/google/go-tpm/tpm2"
 )
-
-// These tests cover the smaller contracts of the package: error paths, closed
-// handles, the state image, and the aliasing guarantees on returned data.
 
 func TestOpenErrorPaths(t *testing.T) {
 	if _, err := tpmsim.Open(tpmsim.WithState([]byte("not a state image at all"))); !errors.Is(err, tpmsim.ErrState) {
@@ -168,12 +165,11 @@ func TestPCRBanksAndSelection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PCR_Read for bank %v: %v", one.Hash, err)
 		}
-		// The reference caps a single read at eight digests.
+		// Expect a single read to return at most eight digests.
 		if len(pr.PCRValues.Digests) != 8 {
 			t.Fatalf("bank %v: %d digests, want 8", one.Hash, len(pr.PCRValues.Digests))
 		}
 	}
-	// A short mask is refused, as on the reference.
 	if _, err := (tpm2.PCRRead{PCRSelectionIn: tpm2.TPMLPCRSelection{PCRSelections: []tpm2.TPMSPCRSelection{
 		{Hash: tpm2.TPMAlgSHA256, PCRSelect: []byte{0x01}},
 	}}}).Execute(tr); !errors.Is(err, tpm2.TPMRCValue) {
@@ -254,8 +250,9 @@ func TestNVCommandResponseCodes(t *testing.T) {
 	if _, err := (tpm2.NVRead{AuthHandle: tpm2.TPMRHOwner, NVIndex: named, Size: 1024}).Execute(tr); !errors.Is(err, tpm2.TPMRCNVUninitialized) {
 		t.Fatalf("read of an unwritten index: %v, want TPM_RC_NV_UNINITIALIZED", err)
 	}
-	// The brief fixes TPM_RC_VALUE for an oversize write; the reference answers
-	// TPM_RC_SIZE. The brief's value is the published default.
+	// Preserve the enrollment VALUE response for an oversize write. The
+	// platform profile distinguishes the wire bound from a smaller
+	// configured limit.
 	if _, err := (tpm2.NVWrite{AuthHandle: tpm2.TPMRHOwner, NVIndex: named, Data: tpm2.TPM2BMaxNVBuffer{Buffer: make([]byte, 1025)}}).Execute(tr); !errors.Is(err, tpm2.TPMRCValue) {
 		t.Fatalf("a 1025-byte write: %v, want TPM_RC_VALUE", err)
 	}
@@ -309,10 +306,8 @@ func TestNVCommandResponseCodes(t *testing.T) {
 	}
 }
 
-// TestCapabilityHandles pins the handle paging rule against the reference's
-// observed behaviour: the namespace comes from the high byte of Property, the
-// lower bound is inclusive inside that namespace, the list is sorted and paged,
-// and MoreData says whether an eligible handle remains.
+// TestCapabilityHandles checks an inclusive lower bound within one handle
+// namespace. MoreData must reflect the remaining eligible handles.
 func TestCapabilityHandles(t *testing.T) {
 	s := newTPM(t)
 	tr := s.Transport()
@@ -443,10 +438,8 @@ func TestCapabilityHandles(t *testing.T) {
 	}
 }
 
-// TestTransientObjectHandlesReuseSlots pins how transient object handles name
-// slots. The reference reuses the lowest free slot, so handles stay inside the
-// object slot range and an empty slot answers TPM_RC_REFERENCE_H, not an
-// unknown handle type.
+// Reuse the lowest free slot. An empty slot must yield a reference warning
+// even when the handle is within the valid object range.
 func TestTransientObjectHandlesReuseSlots(t *testing.T) {
 	s := newTPM(t)
 	tr := s.Transport()
@@ -499,9 +492,8 @@ func TestTransientObjectHandlesReuseSlots(t *testing.T) {
 
 }
 
-// TestPolicySessionHandlesReuseSlots pins how policy session handles name
-// context array entries: the lowest free handle is reused, over more than the
-// 64 policy session handles the reference has.
+// Repeated policy sessions must reuse slots even after more than 64
+// allocations.
 func TestPolicySessionHandlesReuseSlots(t *testing.T) {
 	s := newTPM(t)
 	tr := s.Transport()
@@ -588,7 +580,7 @@ func TestReadPublicUnknownHandles(t *testing.T) {
 func TestStartAuthSessionRejections(t *testing.T) {
 	s := newTPM(t)
 	tr := s.Transport()
-	// HMAC sessions are a non-goal: the brief fixes TPM_RC_VALUE for the type.
+	// The enrollment profile refuses HMAC sessions with TPM_RC_VALUE.
 	if _, err := (tpm2.StartAuthSession{
 		TPMKey: tpm2.TPMRHNull, Bind: tpm2.TPMRHNull,
 		NonceCaller: tpm2.TPM2BNonce{Buffer: make([]byte, 32)},
@@ -717,8 +709,6 @@ func (r *failingRand) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// primaryName creates a primary of the given template under the given handle
-// and returns its name.
 func primaryName(t *testing.T, s *tpmsim.TPM, hier tpm2.TPMHandle, tmpl tpm2.TPMTPublic) string {
 	t.Helper()
 	tr := s.Transport()
@@ -729,19 +719,18 @@ func primaryName(t *testing.T, s *tpmsim.TPM, hier tpm2.TPMHandle, tmpl tpm2.TPM
 	return string(r.Name.Buffer)
 }
 
-// TestNullHierarchyPrimary checks that TPM_RH_NULL is a usable primary handle
-// and that its key is drawn from the null seed, which every clear start renews.
+// TestNullHierarchyPrimary checks the null seed lifetime in the enrollment
+// profile.
 func TestNullHierarchyPrimary(t *testing.T) {
 	s := newTPM(t, tpmsim.WithSeed([]byte("null-hierarchy")))
 
-	// The reference accepts a primary under the null hierarchy.
 	first := primaryName(t, s, tpm2.TPMRHNull, tpm2.ECCSRKTemplate)
 	// The same template under the same seed in one start is the same key.
 	if again := primaryName(t, s, tpm2.TPMRHNull, tpm2.ECCSRKTemplate); again != first {
 		t.Fatal("the same template gave two different keys inside one start")
 	}
-	// Owner and endorsement primaries are stable across starts; the null one is
-	// not, because Startup(CLEAR) draws a fresh null seed.
+	// Enrollment renews the null seed across starts. The owner and
+	// endorsement primaries must stay stable.
 	owner := primaryName(t, s, tpm2.TPMRHOwner, tpm2.ECCSRKTemplate)
 	endorsement := primaryName(t, s, tpm2.TPMRHEndorsement, tpm2.ECCSRKTemplate)
 
@@ -765,7 +754,6 @@ func TestNullHierarchyPrimary(t *testing.T) {
 	if afterRestart == first {
 		t.Fatal("Restart did not renew the null seed")
 	}
-	// A reopen is a start too.
 	img, err := s.State()
 	if err != nil {
 		t.Fatalf("State: %v", err)
@@ -781,8 +769,8 @@ func TestNullHierarchyPrimary(t *testing.T) {
 	if got := primaryName(t, re, tpm2.TPMRHOwner, tpm2.ECCSRKTemplate); got != owner {
 		t.Fatal("reopen changed the owner primary")
 	}
-	// The null seed is not part of the image, so two reopens of the same image
-	// still differ.
+	// A host image excludes the null seed, so two reopens must yield
+	// distinct null primaries.
 	re2, err := tpmsim.Open(tpmsim.WithSeed([]byte("null-hierarchy")), tpmsim.WithState(img))
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -833,7 +821,6 @@ func TestStartDrawsRandomness(t *testing.T) {
 	}
 }
 
-// TestOpenStateImageErrors pins how Open treats a supplied image.
 func TestOpenStateImageErrors(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "absent.state")
@@ -874,8 +861,6 @@ func TestOpenStateImageErrors(t *testing.T) {
 	}
 }
 
-// TestCallerSlicesAreCopied checks that mutating an option slice after Open
-// cannot change a running TPM.
 func TestCallerSlicesAreCopied(t *testing.T) {
 	algs := []tpmsim.EKAlg{tpmsim.EKECCP256}
 	s := newTPM(t, tpmsim.WithEKAlgs(algs), tpmsim.WithSeed([]byte("ekalgs")))
@@ -899,8 +884,6 @@ func TestCallerSlicesAreCopied(t *testing.T) {
 	}
 }
 
-// TestReturnedEvidenceIsDetached checks that writing to evidence a caller was
-// given cannot change what the next call returns.
 func TestReturnedEvidenceIsDetached(t *testing.T) {
 	s := newTPM(t, tpmsim.WithEKAlgs([]tpmsim.EKAlg{tpmsim.EKECCP256}), tpmsim.WithSeed([]byte("detach")))
 
@@ -927,7 +910,8 @@ func TestReturnedEvidenceIsDetached(t *testing.T) {
 		t.Fatal("writing to a fixture certificate changed the stored certificate")
 	}
 
-	// EKCertificate already returns a copy; EKCA must not hand out its chain.
+	// Mutating the returned certificate bytes or chain slice must leave
+	// the device's copy intact.
 	cert := s.EKCertificate(tpmsim.EKECCP256)
 	cert[0] ^= 0xff
 	if bytes.Equal(cert, s.EKCertificate(tpmsim.EKECCP256)) {

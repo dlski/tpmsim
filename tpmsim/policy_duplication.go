@@ -1,9 +1,9 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -35,9 +35,9 @@ func cmdPolicyDuplicationSelect(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 
-	// The reference's union slot is shared by cpHash, nameHash, templateHash
-	// and this command's Name hash. A used slot or a preset command code
-	// conflicts before either is overwritten.
+	// The duplication Name hash competes for the same policy restriction
+	// as cpHash, nameHash and templateHash. Check for conflicts before
+	// replacing either the hash or command code.
 	if len(ps.CPHash) != 0 || len(ps.Assertions.NameHash) != 0 || len(ps.Assertions.TemplateHash) != 0 {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy duplication select state")
 	}

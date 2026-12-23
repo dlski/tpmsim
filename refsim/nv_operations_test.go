@@ -57,8 +57,7 @@ func nvOpsSetBitsRC(t *testing.T, tr transport.TPM, idx tpm2.TPMHandle, bits uin
 	return nvOpsPasswordCall(t, tr, tpm2.TPMCCNVSetBits, tpm2.TPMRHOwner, idx, params)
 }
 
-// TestNVOperationsExtend checks byte extension, Written/Name transitions, and
-// refusal without mutation for NV_Extend on each engine.
+// Check both the data and the Name after refusal.
 func TestNVOperationsExtend(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -115,8 +114,8 @@ func TestNVOperationsExtend(t *testing.T) {
 	}
 }
 
-// TestNVOperationsSetBits checks big-endian bit accumulation, Written/Name
-// transitions, and a full-RC refusal that leaves the index untouched.
+// Treat the bit field as a big-endian integer. Verify both data and Name after
+// a refused update.
 func TestNVOperationsSetBits(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -172,8 +171,7 @@ func TestNVOperationsSetBits(t *testing.T) {
 	}
 }
 
-// TestNVOperationsReadLock checks that NV_ReadLock sets READLOCKED, changes
-// the NV Name, blocks NV_Read, is idempotent, and refuses without READ_STCLEAR.
+// The first lock changes the index Name. Repeating it must preserve that Name.
 func TestNVOperationsReadLock(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {
@@ -254,9 +252,8 @@ func nvOpsQualifiedPrimaryName(parent tpm2.TPMHandle, name []byte) []byte {
 	return append(out, digest[:]...)
 }
 
-// TestNVOperationsCertify checks NV_Certify contents and whole-index digest
-// attestations, the signed attestation with standard crypto, the NV Name, and
-// an uninitialized-index refusal for both signing algorithms on each engine.
+// Exercise both content and whole-index attestations. Verify the signature
+// independently for each signing algorithm.
 func TestNVOperationsCertify(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {

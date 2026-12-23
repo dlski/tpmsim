@@ -2,8 +2,6 @@ package tpmsim
 
 import "testing"
 
-// TestDAStateExplicitLimits exercises the DA owner without constructing a TPM.
-// Limits and profile behavior are explicit inputs; elapsed time is passed in.
 func TestDAStateExplicitLimits(t *testing.T) {
 	limits := daLimits{tries: 2, intervalMS: 5000, recoveryMS: 7000}
 	var da daState

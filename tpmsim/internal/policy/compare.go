@@ -4,7 +4,7 @@ package policy
 import (
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -22,8 +22,8 @@ func ValidOperation(op tpm2.TPMEO) bool {
 	return false
 }
 
-// unsignedCompareB compares big-endian byte strings the way the reference does:
-// length first, then lexicographic byte order.
+// unsignedCompareB compares lengths before bytes. Leading zeros affect the
+// result.
 func unsignedCompareB(a, b []byte) int {
 	if len(a) > len(b) {
 		return 1
@@ -42,9 +42,8 @@ func unsignedCompareB(a, b []byte) int {
 	return 0
 }
 
-// signedCompareB follows the reference's sign-bit rule: different sign bits are
-// ordered positive over negative, and two negative values reverse the unsigned
-// order. Keeping this exact rule matters for byte-exact policy parity.
+// signedCompareB orders negative values before nonnegative ones and reverses
+// the unsigned ordering when both are negative.
 func signedCompareB(a, b []byte) int {
 	signA, signB := 1, 1
 	if len(a) > 0 && a[0]&0x80 != 0 {
@@ -110,9 +109,8 @@ func Compare(operation tpm2.TPMEO, opA, opB []byte) bool {
 	return false
 }
 
-// ArgumentDigest hashes the argument digest shared by PolicyNV and
-// PolicyCounterTimer: H_session(operandB.buffer || offset || operation). The
-// TPM2B size prefix is not part of the hash.
+// ArgumentDigest hashes operandB.buffer, offset and operation using the
+// session hash. Omit the TPM2B length prefix.
 func ArgumentDigest(alg tpm2.TPMAlgID, operandB []byte, offset uint16, operation tpm2.TPMEO) []byte {
 	buf := make([]byte, 0, len(operandB)+6)
 	buf = append(buf, operandB...)

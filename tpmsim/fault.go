@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// activeFault is one installed fault.
 type activeFault struct {
 	kind      string
 	match     func(Request) bool
@@ -23,8 +22,6 @@ type activeFault struct {
 	substitutes map[EKAlg][]byte
 }
 
-// substitute returns the wrong-EK certificate this fault serves for alg,
-// generating and caching it on first use.
 func (f *activeFault) substitute(s *TPM, alg EKAlg) []byte {
 	if f.substitutes == nil {
 		f.substitutes = map[EKAlg][]byte{}
@@ -37,13 +34,11 @@ func (f *activeFault) substitute(s *TPM, alg EKAlg) []byte {
 	return c
 }
 
-// isEKCertIndex reports whether h is an EK certificate NV index.
 func isEKCertIndex(h tpm2.TPMHandle) bool {
 	_, ok := ekAlgForIndex(h)
 	return ok
 }
 
-// ekAlgForIndex maps an EK certificate NV index to its algorithm.
 func ekAlgForIndex(h tpm2.TPMHandle) (EKAlg, bool) {
 	switch h {
 	case EKRSA2048.nvIndex():
@@ -54,7 +49,6 @@ func ekAlgForIndex(h tpm2.TPMHandle) (EKAlg, bool) {
 	return 0, false
 }
 
-// validFaultKind reports whether kind is one this TPM serves.
 func validFaultKind(kind string) bool {
 	switch kind {
 	case FaultLockout, FaultRetry, FaultNVUnavailable, FaultNVRate, FaultWrongEKCert,
@@ -105,12 +99,16 @@ func answerCode(kind string) (tpm2.TPMRC, bool) {
 }
 
 // Inject installs a fault and returns an idempotent removal function.
-// Call remove outside Match, after the command returns.
+// Call remove outside Match, after the command returns. Inject panics on
+// an unknown kind or a negative duration for a delay or clock fault.
 func (s *TPM) Inject(f Fault) (remove func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !validFaultKind(f.Kind) {
 		panic("tpmsim: Inject: unknown fault kind " + f.Kind)
+	}
+	if f.Delay < 0 && (f.Kind == FaultSlow || f.Kind == FaultClockJump || f.Kind == FaultClockRollback) {
+		panic("tpmsim: Inject: negative delay for " + f.Kind)
 	}
 	af := &activeFault{
 		kind:      f.Kind,
@@ -135,7 +133,6 @@ func (s *TPM) Inject(f Fault) (remove func()) {
 	}
 }
 
-// faultInput is the per-command input to the fault engine.
 type faultInput struct {
 	unsupported bool // only general fault rules apply to an unavailable command
 	req         Request
@@ -221,7 +218,6 @@ func (r Request) copy() Request {
 	return out
 }
 
-// logFault records one fault firing.
 func (s *TPM) logFault(f *activeFault, req Request, code tpm2.TPMRC) {
 	d := map[string]string{
 		"command": commandName(req.Command),
@@ -239,8 +235,7 @@ func (s *TPM) logFault(f *activeFault, req Request, code tpm2.TPMRC) {
 	s.tests.events = append(s.tests.events, Event{At: s.cfg.clock(), Kind: f.kind, Detail: d})
 }
 
-// applyFault applies one modifying fault. It returns an error only when the
-// fault cannot act, which the caller reports as TPM_RC_FAILURE.
+// applyFault returns an error if the requested fault cannot take effect.
 func (s *TPM) applyFault(f *activeFault, req Request, res *faultResult) error {
 	switch f.kind {
 	case FaultSlow:
@@ -276,7 +271,6 @@ func (s *TPM) applyFault(f *activeFault, req Request, res *faultResult) error {
 	return nil
 }
 
-// logFaultClock records a clock-affecting fault firing.
 func (s *TPM) logFaultClock(f *activeFault, req Request, before uint64) {
 	d := map[string]string{
 		"command":      commandName(req.Command),

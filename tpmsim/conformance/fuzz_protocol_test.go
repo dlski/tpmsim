@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/google/go-tpm/tpm2"
 )
 

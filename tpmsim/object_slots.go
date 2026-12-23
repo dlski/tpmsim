@@ -29,8 +29,8 @@ func objectSlotInRange(h tpm2.TPMHandle, maxSlots int) bool {
 	return h>>24 == 0x80 && int(h&0xffffff) < maxSlots
 }
 
-// allocate returns the lowest free transient handle in the configured range.
-// It does not reserve the slot; the caller installs the prepared resource.
+// allocate finds the lowest free handle without reserving it. Keep the device
+// locked through installation.
 func (st *objectSlots) allocate(maxSlots int) (tpm2.TPMHandle, bool) {
 	for slot := 0; slot < maxSlots; slot++ {
 		h := tpm2.TPMHandle(0x80000000 + slot)
@@ -49,8 +49,8 @@ func (st *objectSlots) install(h tpm2.TPMHandle, o *object) {
 	st.entries[h] = o
 }
 
-// remove deletes h and returns the removed resource, preserving its old
-// observation lifetime for the caller to report.
+// remove returns the object with its observation lifetime intact, or nil for
+// an empty slot.
 func (st *objectSlots) remove(h tpm2.TPMHandle) *object {
 	o := st.entries[h]
 	delete(st.entries, h)
@@ -59,8 +59,8 @@ func (st *objectSlots) remove(h tpm2.TPMHandle) *object {
 
 func (st *objectSlots) count() int { return len(st.entries) }
 
-// all visits live transient objects under the device lock. Callers sort
-// detached output; no slice is allocated for iteration.
+// all yields live transient objects in unspecified order. Hold the device lock
+// throughout iteration.
 func (st *objectSlots) all() iter.Seq[*object] { return maps.Values(st.entries) }
 
 // removeWhere deletes matching objects and yields each removed resource for

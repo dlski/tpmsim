@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/tpmaudit"
+	"github.com/dlski/tpmsim/tpmaudit"
+	"github.com/dlski/tpmsim/tpmsim"
 )
 
 func ExampleHandler() {

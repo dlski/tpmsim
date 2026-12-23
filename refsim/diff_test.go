@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm-tools/simulator"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
@@ -38,7 +38,6 @@ const (
 	ruleCodes
 )
 
-// step is one command in a script, plus how its response is judged.
 type step struct {
 	name string
 	send func(tp transport.TPM) []byte
@@ -116,7 +115,6 @@ func runScript(tp transport.TPM, script []step) ([][]byte, error) {
 	return out, nil
 }
 
-// compare runs one script against the reference and against tpmsim.
 func compare(t *testing.T, name string, script []step) {
 	t.Helper()
 	ref, err := simulator.GetWithFixedSeedInsecure(7)
@@ -187,8 +185,8 @@ func TestGetCapability(t *testing.T) {
 		rawCmd("properties-fixed", getCapabilityCmd(6, 0x100, 0x80), ruleFixedProperties),
 		rawCmd("algs", getCapabilityCmd(0, 0, 0x100), ruleFull),
 		rawCmd("pcrs", getCapabilityCmd(5, 0, 0x40), ruleFull),
-		// Handle paging: the namespace is the high byte and the lower bound is
-		// inclusive inside it. The reference's rows are reproduced exactly.
+		// Expect identical pages within the namespace selected by the
+		// high byte, including the requested lower bound.
 		rawCmd("handles-permanent", getCapabilityCmd(1, 0x40000000, 8), ruleFull),
 		rawCmd("handles-transient-empty", getCapabilityCmd(1, 0x80000000, 8), ruleFull),
 		rawCmd("handles-pcr-from-8", getCapabilityCmd(1, 8, 8), ruleFull),
@@ -201,8 +199,8 @@ func TestGetCapability(t *testing.T) {
 }
 
 func TestPCR(t *testing.T) {
-	// A one-byte selection mask is TPM_RC_VALUE on the reference; the LOCALITY
-	// refusal for PCR 17 is a warning code. Both are byte-equal responses.
+	// Expect VALUE for a one-byte selection mask and a LOCALITY warning
+	// for PCR 17.
 	compare(t, "pcr", []step{
 		rawCmd("read-all-24", "8001000000140000017e00000001000b03ffffff", ruleFull),
 		rawCmd("read-8", "8001000000140000017e00000001000b03ff0000", ruleFull),
@@ -223,8 +221,9 @@ func TestNV(t *testing.T) {
 		rawCmd("readpublic-undefined", "80010000000e0000016901000002", ruleFull),
 		// Keep the original truncated frame as a framing check.
 		rawCmd("write-truncated", "80020000082300000137400000010100000100000009400000090000000008000000", ruleFull),
-		// A complete 1025-byte write first reaches the transfer-size check.
-		// Reference returns SIZE and tpmsim returns VALUE, both on parameter 1.
+		// A 1025-byte write distinguishes the enrollment VALUE
+		// response from the Microsoft SIZE response. Both identify
+		// parameter 1.
 		differentCodes("write-oversize", oversizeNVWrite(), 0x1d5, 0x1c4),
 	})
 }
@@ -248,10 +247,11 @@ func TestFraming(t *testing.T) {
 		differentCodes("empty-sessions", "80020000001a0000017a00000000000000060000010500000001", 0x095, 0x144),
 		rawCmd("size-mismatch", "80010000000c00000131", ruleFull),
 		rawCmd("oversize", "8001000013880000017a", ruleFull),
-		// The reference reports INSUFFICIENT. The simulator reports COMMAND_SIZE.
+		// Expect Microsoft INSUFFICIENT and enrollment COMMAND_SIZE
+		// for this short frame.
 		differentCodes("short-buffer", "8001", 0x09a, 0x142),
-		// The reference recognizes this vendor command and requires parameters.
-		// The simulator has no vendor commands.
+		// Expect a parameter error on Microsoft and an unsupported
+		// command on tpmsim.
 		differentCodes("vendor-cc", "80010000000a20000000", 0x1da, 0x143),
 	})
 }
@@ -464,9 +464,8 @@ func policyDigest(rsp []byte) []byte {
 	return rsp[12 : 12+n]
 }
 
-// TestPolicySessionHashes checks that a policy session's digest uses the hash
-// algorithm the session was created with, on both implementations. The session
-// handle is allocated per run, so the script uses a fresh TPM for each hash.
+// Use a fresh device per hash so an earlier session cannot affect the script's
+// handle allocation.
 func TestPolicySessionHashes(t *testing.T) {
 	for _, tc := range []struct {
 		name string

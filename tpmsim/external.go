@@ -3,7 +3,7 @@ package tpmsim
 import (
 	"bytes"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -13,19 +13,16 @@ import (
 	"encoding/binary"
 	"math/big"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// maxExternalRSABytes is the largest RSA modulus the reference accepts in a signature.
 const maxExternalRSABytes = 512
 
 // maxExternalNameBytes is the largest TPM2B_NAME: a two-byte algorithm plus the
 // largest digest this TPM supports.
 const maxExternalNameBytes = 2 + maxDigestSize
 
-// readExternalB2Max reads one TPM2B field with the reference's maximum length
-// check for that field. The parameter index is used for the SIZE error.
 func readExternalB2Max(r *wire.Reader, max, param int) ([]byte, error) {
 	n := int(r.U16())
 	if r.Err() != nil {
@@ -41,8 +38,6 @@ func readExternalB2Max(r *wire.Reader, max, param int) ([]byte, error) {
 	return append([]byte(nil), b...), nil
 }
 
-// isExternalHierarchy accepts the hierarchy handles a public external object
-// may be associated with.
 func isExternalHierarchy(h tpm2.TPMHandle) bool {
 	switch h {
 	case tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHEndorsement, tpm2.TPMRHNull:
@@ -65,9 +60,6 @@ func externalECCCurve(id tpm2.TPMECCCurve) (ecdh.Curve, int, bool) {
 	return nil, 0, false
 }
 
-// validateExternalPublic checks a public-only external key using the same
-// scheme and key checks as the reference, restricted to the algorithms this
-// simulator implements.
 func validateExternalPublic(pub *tpm2.TPMTPublic) error {
 	if pub == nil {
 		return wire.ParamError(tpm2.TPMRCValue, 2)
@@ -146,8 +138,7 @@ func validateExternalPublic(pub *tpm2.TPMTPublic) error {
 }
 
 // cmdLoadExternal implements TPM2_LoadExternal (Part 3 §12.3).
-// Read the public-only input, validate the public key, then allocate a transient
-// handle whose Name is the TPM Name of that public area.
+// This profile accepts only public objects.
 func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	inPrivate := append([]byte(nil), c.p.TPM2B()...)
 	if c.p.Err() != nil {
@@ -168,7 +159,8 @@ func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 
-	// The reference reserves a slot before checking the rest of the command.
+	// Slot exhaustion takes precedence over private input and public key
+	// errors.
 	handle, ok := s.startup.objects.allocate(s.cfg.maxObjects)
 	if !ok {
 		return nil, nil, wire.Errorf(tpm2.TPMRCObjectMemory, "tpmsim: no transient object slots")
@@ -213,7 +205,6 @@ type parsedExternalSignature struct {
 	r, s   []byte
 }
 
-// parseExternalSignature reads a TPMT_SIGNATURE for TPM2_VerifySignature.
 func parseExternalSignature(r *wire.Reader) (parsedExternalSignature, error) {
 	var out parsedExternalSignature
 	alg := tpm2.TPMAlgID(r.U16())
@@ -290,7 +281,8 @@ func verifySignatureWithPublic(pub *tpm2.TPMTPublic, digest []byte, sig parsedEx
 		if sig.alg == tpm2.TPMAlgRSASSA {
 			err = rsa.VerifyPKCS1v15(key, h, digest, sig.rsaSig)
 		} else {
-			// The reference accepts any salt length in PSS verification.
+			// Accept valid PSS signatures with variable salt
+			// lengths.
 			err = rsa.VerifyPSS(key, h, digest, sig.rsaSig, &rsa.PSSOptions{
 				SaltLength: rsa.PSSSaltLengthAuto, Hash: h,
 			})
@@ -327,8 +319,6 @@ func verifySignatureWithPublic(pub *tpm2.TPMTPublic, digest []byte, sig parsedEx
 }
 
 // cmdVerifySignature implements TPM2_VerifySignature (Part 3 §20.2).
-// Check the signing attribute, verify the signature, then issue a verified
-// ticket tied to the key's hierarchy and Name.
 func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	obj, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
@@ -366,10 +356,8 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// verifiedTicket computes a TPMT_TK_VERIFIED digest, following the reference's
-// TicketComputeVerified:
-//
-//	HMAC_SHA512(proof, TPM_ST_VERIFIED || digest || keyName)
+// verifiedTicket binds the digest to the verifying key's Name. Both inputs
+// omit their TPM2B length prefixes.
 func (s *TPM) verifiedTicket(h tpm2.TPMHandle, digest, name []byte) []byte {
 	mac := hmac.New(sha512.New, s.hierarchyProof(h))
 	mac.Write([]byte{0x80, 0x22}) // TPM_ST_VERIFIED

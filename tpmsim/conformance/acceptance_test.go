@@ -23,15 +23,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"example.org/tpmsim"
-	"example.org/tpmsim/tpmsimtest"
+	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/tpmsimtest"
 	legacy "github.com/google/go-tpm/legacy/tpm2"
 	"github.com/google/go-tpm/legacy/tpm2/credactivation"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
-
-// ---------- helpers ----------
 
 func newTPM(t testing.TB, opts ...tpmsim.Option) *tpmsim.TPM {
 	t.Helper()
@@ -115,10 +113,8 @@ func createPrimary(t testing.TB, tr transport.TPM, hier tpm2.TPMHandle, tmpl tpm
 	return r
 }
 
-// ---------- acceptance tests ----------
-
-// TestTransportWithGoTPM runs every required command through Transport with
-// go-tpm's typed commands.
+// TestTransportWithGoTPM exercises the enrollment transport through typed
+// go-tpm commands.
 func TestTransportWithGoTPM(t *testing.T) {
 	s := newTPM(t)
 	tr := s.Transport()
@@ -253,7 +249,6 @@ func TestTransportWithGoTPM(t *testing.T) {
 	}
 }
 
-// TestRWFraming checks the raw framing rules.
 func TestRWFraming(t *testing.T) {
 	s := newTPM(t)
 	rw := s.RW()
@@ -314,7 +309,6 @@ func TestRWFraming(t *testing.T) {
 	}
 }
 
-// TestUnknownCommand checks the response to an unlisted command code.
 func TestUnknownCommand(t *testing.T) {
 	s := newTPM(t)
 	cmd := []byte{0x80, 0x01, 0, 0, 0, 0x0a, 0, 0, 0x01, 0x99}
@@ -406,7 +400,6 @@ func publicEqual(a, b crypto.PublicKey) bool {
 	return bytes.Equal(ap, bp)
 }
 
-// TestEKCertificateProfile checks the EK certificate profile.
 func TestEKCertificateProfile(t *testing.T) {
 	clock := func() time.Time { return time.Date(2030, 5, 4, 3, 2, 1, 0, time.UTC) }
 	s := newTPM(t, tpmsim.WithClock(clock), tpmsim.WithSeed([]byte("profile")))
@@ -570,7 +563,6 @@ func parseSAN(t *testing.T, der []byte) (manufacturer, model, version string) {
 	return
 }
 
-// TestNVChunkedRead checks NV size limits and chunked reads.
 func TestNVChunkedRead(t *testing.T) {
 	s := newTPM(t)
 	tr := s.Transport()
@@ -862,8 +854,6 @@ func (r *fixedRand) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// ---------- remaining acceptance tests ----------
-
 // TestRestrictedKeyRefusesSign checks the hashcheck ticket contract.
 func TestRestrictedKeyRefusesSign(t *testing.T) {
 	s := newTPM(t, tpmsim.WithSeed([]byte("sign")))
@@ -879,7 +869,6 @@ func TestRestrictedKeyRefusesSign(t *testing.T) {
 	}).Execute(tr); !errors.Is(err, tpm2.TPMRCTicket) {
 		t.Fatalf("Sign with a null ticket: %v, want TPM_RC_TICKET", err)
 	}
-	// A tag other than TPM_ST_HASHCHECK is a tag error, as on the reference.
 	if _, err := (tpm2.Sign{
 		KeyHandle:  named,
 		Digest:     tpm2.TPM2BDigest{Buffer: make([]byte, 32)},
@@ -918,8 +907,7 @@ func TestRestrictedKeyRefusesSign(t *testing.T) {
 	}
 }
 
-// TestCertifyAndQuoteVerify checks that Quote and Certify signatures verify
-// with the crypto package and that their fields are correct.
+// Verify both the signed fields and the signature independently of the TPM.
 func TestCertifyAndQuoteVerify(t *testing.T) {
 	s := newTPM(t, tpmsim.WithSeed([]byte("attest")))
 	tr := s.Transport()
@@ -1034,8 +1022,7 @@ func mustContents(r *tpm2.CreatePrimaryResponse) *tpm2.TPMTPublic {
 	return p
 }
 
-// TestPolicySecretActivateCredential checks the whole credential-activation
-// path for both EKs and both generators.
+// Exercise both credential generators with both EK types.
 func TestPolicySecretActivateCredential(t *testing.T) {
 	s := newTPM(t, tpmsim.WithSeed([]byte("activate")))
 	tr := s.Transport()
@@ -1126,7 +1113,6 @@ func activateErr(tr transport.TPM, ak tpm2.NamedHandle, ek *tpm2.CreatePrimaryRe
 	return r.CertInfo.Buffer, nil
 }
 
-// TestDictionaryAttack checks the dictionary-attack lockout and its reset.
 func TestDictionaryAttack(t *testing.T) {
 	now := time.Date(2035, 5, 5, 5, 5, 5, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -1167,9 +1153,7 @@ func TestDictionaryAttack(t *testing.T) {
 			t.Fatalf("NO_DA failure %d: %v, want TPM_RC_BAD_AUTH", i+1, err)
 		}
 	}
-	// go-tpm v0.9.8 has no struct for TPM2_DictionaryAttackLockReset, so the
-	// command is built by hand: lockHandle TPM_RH_LOCKOUT with an empty
-	// password session.
+	// Use an empty password session for TPM_RH_LOCKOUT.
 	dalr := []byte{
 		0x80, 0x02, 0, 0, 0, 0x1b, 0, 0, 1, 0x39,
 		0x40, 0, 0, 0x0a,
@@ -1207,8 +1191,8 @@ func noDATemplate(alg tpm2.TPMAlgID) tpm2.TPMTPublic {
 	return p
 }
 
-// TestInsideSynctest runs a full EK read, activation and quote inside a
-// testing/synctest bubble, which proves the TPM starts no background goroutines.
+// The synctest bubble must finish without waiting on any surviving device
+// work.
 func TestInsideSynctest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := tpmsimtest.New(t, tpmsim.WithSeed([]byte("synctest")))
@@ -1256,8 +1240,8 @@ func TestInsideSynctest(t *testing.T) {
 	})
 }
 
-// TestConcurrentUse hammers one TPM from many goroutines while the test reads
-// events, takes snapshots and injects faults.
+// Interleave commands with observation and fault injection to exercise the
+// device lock under the race detector.
 func TestConcurrentUse(t *testing.T) {
 	s := newTPM(t, tpmsim.WithSeed([]byte("concurrent")), tpmsim.WithMaxObjects(8))
 	stop := make(chan struct{})
@@ -1311,7 +1295,6 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 }
 
-// TestTwoTPMsIndependent checks that two instances share no state.
 func TestTwoTPMsIndependent(t *testing.T) {
 	a := newTPM(t, tpmsim.WithSeed([]byte("aaaa")))
 	b := newTPM(t, tpmsim.WithSeed([]byte("bbbb")))
@@ -1409,7 +1392,6 @@ func TestSeedDerivation(t *testing.T) {
 	}
 }
 
-// TestEKLimitedToConfiguredAlgs checks EKAlgs selection.
 func TestEKLimitedToConfiguredAlgs(t *testing.T) {
 	s := newTPM(t, tpmsim.WithEKAlgs([]tpmsim.EKAlg{tpmsim.EKECCP256}), tpmsim.WithSeed([]byte("one-ek")))
 	if s.EKPublic(tpmsim.EKRSA2048) != nil || s.EKCertificate(tpmsim.EKRSA2048) != nil {
@@ -1423,8 +1405,6 @@ func TestEKLimitedToConfiguredAlgs(t *testing.T) {
 	}
 }
 
-// TestCreateLoadAndPrivateArea covers TPM2_Create, TPM2_Load and the private
-// area they exchange.
 func TestCreateLoadAndPrivateArea(t *testing.T) {
 	s := newTPM(t, tpmsim.WithSeed([]byte("create-load")))
 	tr := s.Transport()

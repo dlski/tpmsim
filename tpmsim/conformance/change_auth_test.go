@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
@@ -353,8 +353,7 @@ func changeAuthPolicySession(t *testing.T, tr transport.TPM, cc tpm2.TPMCC) tpm2
 	return r.SessionHandle
 }
 
-// changeAuthRawNV sends TPM2_NV_ChangeAuth because go-tpm v0.9.8 has the command
-// code but no typed request. A nil policy handle selects a password session.
+// changeAuthRawNV uses a password session when no policy handle is supplied.
 func changeAuthRawNV(t *testing.T, tr transport.TPM, idx tpm2.TPMHandle, newAuth []byte, policy *tpm2.TPMHandle, password []byte) (uint32, []byte) {
 	t.Helper()
 	var body []byte

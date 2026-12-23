@@ -234,7 +234,6 @@ func protectedPolicyLockoutPolicyAuthValueRead(t *testing.T, tr transport.TPM, n
 	return append([]byte(nil), rsp.Data.Buffer...), nil
 }
 
-// go-tpm v0.9.8 has no typed PolicyPassword command.
 func protectedPolicyLockoutPasswordRead(t *testing.T, tr transport.TPM, named tpm2.NamedHandle, auth []byte, size int) ([]byte, error) {
 	t.Helper()
 	ps := protectedPolicyLockoutStartPolicy(t, tr, tpm2.TPMSEPolicy)
@@ -294,9 +293,8 @@ func protectedPolicyLockoutSetup(t *testing.T, tr transport.TPM) (secret []byte,
 	return secret, data, cred, noDA
 }
 
-// TestProtectedPolicyLockout checks that using a DA-protected entity's
-// credential through a policy session obeys ordinary dictionary-attack
-// lockout, while policy-only and NoDA paths retain their separate rules.
+// Distinguish credential use through a policy from policy-only authorization
+// and NoDA keys.
 func TestProtectedPolicyLockout(t *testing.T) {
 	for _, engine := range stateEngines() {
 		t.Run(engine, func(t *testing.T) {

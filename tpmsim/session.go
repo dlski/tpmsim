@@ -1,12 +1,12 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"crypto/hmac"
 	"encoding/binary"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -40,7 +40,6 @@ func handleName(h tpm2.TPMHandle) []byte {
 	return b
 }
 
-// entity resolves a handle to its authorization state.
 func (s *TPM) entity(h tpm2.TPMHandle) (*entity, bool) {
 	switch h {
 	case tpm2.TPMRHOwner, tpm2.TPMRHEndorsement, tpm2.TPMRHPlatform,
@@ -78,9 +77,8 @@ func (s *TPM) entity(h tpm2.TPMHandle) (*entity, bool) {
 	return nil, false
 }
 
-// addSession stores an authorization session. Session handles are context
-// array indices, and the lowest free index is reused, as the reference's
-// ContextIdSessionCreate does.
+// Session handles reuse the lowest free slot. A handle alone cannot identify a
+// session across lifetimes.
 func (s *TPM) addSession(typ tpm2.TPMSE, hash tpm2.TPMAlgID, nonceTPM []byte) (*session, error) {
 	if s.startup.sessions.count() >= s.cfg.maxSessions {
 		return nil, wire.Errorf(tpm2.TPMRCSessionMemory, "tpmsim: no session slots")
@@ -107,8 +105,8 @@ func (ps *session) resetPolicy() {
 	ps.deadlineMS = 0
 }
 
-// responseHMAC computes the TPMS_AUTH_RESPONSE HMAC of a policy or HMAC
-// session, as go-tpm's client validates it.
+// responseHMAC requires the response parameters as transmitted, including any
+// parameter protection.
 func (sess *session) responseHMAC(cc tpm2.TPMCC, params, nonceNew, nonceOld []byte, attrs uint8, macKey []byte) []byte {
 	h, ok := tpmalg.CryptoHash(sess.Hash)
 	if !ok {

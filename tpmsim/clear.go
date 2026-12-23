@@ -3,7 +3,7 @@ package tpmsim
 import (
 	"io"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -20,8 +20,8 @@ func cmdClear(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.Errorf(tpm2.TPMRCDisabled, "tpmsim: Clear is disabled")
 	}
 
-	// Draw all three replacements before making any change. Never leave a
-	// new seed paired with the old proofs when the supplied RNG fails.
+	// Draw all replacements before changing the hierarchy. A failed draw
+	// must leave the old seed and proofs together.
 	d := &s.device
 	owner := make([]byte, len(d.seeds.Owner))
 	shProof := make([]byte, len(d.proofs.Owner))
@@ -42,6 +42,9 @@ func cmdClear(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	s.flushOwnership()
 
 	d.da, d.daConfig = daState{}, daParameters{}
+	// Part 1 resets the audit counter on Clear. The selected commands
+	// and active log survive the ownership change.
+	d.commandAudit.Counter = 0
 	d.clockMS, d.resetCount, d.restartCnt = 0, 0, 0
 	s.life.safe = true
 	s.startup.pcr.changed()

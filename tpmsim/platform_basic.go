@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"io"
 
-	tpmalg "example.org/tpmsim/internal/alg"
-	"example.org/tpmsim/internal/wire"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -41,7 +41,6 @@ func cmdGetRandom(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdReadClock implements TPM2_ReadClock (Part 3 §29.1).
-// Report elapsed Time alongside Clock, reset counters and the safe flag.
 func cmdReadClock(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := platformExactParams(c, 0); err != nil {
 		return nil, nil, err
@@ -110,7 +109,6 @@ func (s *TPM) runDiagnostics() error {
 }
 
 // cmdIncrementalSelfTest implements TPM2_IncrementalSelfTest (Part 3 §10.3).
-// Validate the requested algorithms and report any remaining self-test work.
 func cmdIncrementalSelfTest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	n := c.p.U32()
 	if c.p.Err() != nil {

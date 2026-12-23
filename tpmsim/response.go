@@ -4,11 +4,10 @@ import (
 	"encoding/binary"
 	"errors"
 
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// errResponse builds a 10-byte error response.
 func errResponse(code tpm2.TPMRC) []byte {
 	out := make([]byte, 10)
 	binary.BigEndian.PutUint16(out[0:2], uint16(tpm2.TPMSTNoSessions))
@@ -17,7 +16,6 @@ func errResponse(code tpm2.TPMRC) []byte {
 	return out
 }
 
-// okResponse builds a success response.
 func okResponse(sessions bool, handles, params, auth []byte) []byte {
 	tag := tpm2.TPMSTNoSessions
 	size := 10 + len(handles) + len(params)
@@ -80,8 +78,8 @@ func (s *TPM) responseAuth(c *cmdCtx, params []byte) []byte {
 			s.startup.sessions.remove(sess.Handle)
 		} else {
 			if sess.Type == tpm2.TPMSEPolicy {
-				// A successful use of a continuing policy session resets its
-				// policy data, as the reference does when the nonce rolls.
+				// A continuing policy session starts a fresh
+				// policy after successful use.
 				sess.resetPolicy()
 				s.obs.tracePolicyDigest(sess)
 			}
@@ -91,7 +89,6 @@ func (s *TPM) responseAuth(c *cmdCtx, params []byte) []byte {
 	return w.Bytes()
 }
 
-// rcOf extracts the TPM response code from an error.
 func rcOf(err error) tpm2.TPMRC {
 	var re *wire.Error
 	if errors.As(err, &re) {

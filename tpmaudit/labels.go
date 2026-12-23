@@ -5,7 +5,7 @@ import (
 
 	"strconv"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func formatHandle(h uint32) string { return fmt.Sprintf("0x%08X", h) }
@@ -257,61 +257,6 @@ func algAttrNames(attrs uint32) []string {
 	return out
 }
 
-var commandNames = map[uint32]string{
-	0x120: "TPM2_EvictControl",
-	0x121: "TPM2_HierarchyControl",
-	0x122: "TPM2_NV_UndefineSpace",
-	0x124: "TPM2_ChangeEPS",
-	0x125: "TPM2_ChangePPS",
-	0x126: "TPM2_Clear",
-	0x127: "TPM2_ClearControl",
-	0x128: "TPM2_ClockSet",
-	0x129: "TPM2_HierarchyChangeAuth",
-	0x12A: "TPM2_NV_DefineSpace",
-	0x12B: "TPM2_PCR_Allocate",
-	0x12C: "TPM2_PCR_SetAuthPolicy",
-	0x12D: "TPM2_PP_Commands",
-	0x12E: "TPM2_SetPrimaryPolicy",
-	0x12F: "TPM2_FieldUpgradeStart",
-	0x130: "TPM2_ClockRateAdjust",
-	0x131: "TPM2_CreatePrimary",
-	0x137: "TPM2_NV_Write",
-	0x139: "TPM2_DictionaryAttackLockReset",
-	0x13A: "TPM2_DictionaryAttackParameters",
-	0x141: "TPM2_FieldUpgradeData",
-	0x142: "TPM2_IncrementalSelfTest",
-	0x143: "TPM2_SelfTest",
-	0x144: "TPM2_Startup",
-	0x145: "TPM2_Shutdown",
-	0x147: "TPM2_ActivateCredential",
-	0x148: "TPM2_Certify",
-	0x14E: "TPM2_NV_Read",
-	0x151: "TPM2_PolicySecret",
-	0x153: "TPM2_Create",
-	0x157: "TPM2_Load",
-	0x158: "TPM2_Quote",
-	0x15D: "TPM2_Sign",
-	0x15E: "TPM2_Unseal",
-	0x161: "TPM2_ContextLoad",
-	0x162: "TPM2_ContextSave",
-	0x165: "TPM2_FlushContext",
-	0x169: "TPM2_NV_ReadPublic",
-	0x16C: "TPM2_PolicyCommandCode",
-	0x173: "TPM2_ReadPublic",
-	0x176: "TPM2_StartAuthSession",
-	0x17A: "TPM2_GetCapability",
-	0x17B: "TPM2_GetRandom",
-	0x17C: "TPM2_GetTestResult",
-	0x17D: "TPM2_Hash",
-	0x17E: "TPM2_PCR_Read",
-	0x17F: "TPM2_PolicyPCR",
-	0x180: "TPM2_PolicyRestart",
-	0x181: "TPM2_ReadClock",
-	0x182: "TPM2_PCR_Extend",
-	0x189: "TPM2_PolicyGetDigest",
-	0x18A: "TPM2_TestParms",
-}
-
 var rcNames = map[uint32]string{
 	0x000: "TPM_RC_SUCCESS",
 	0x01E: "TPM_RC_BAD_TAG",
@@ -397,21 +342,4 @@ var rcNames = map[uint32]string{
 	0x922: "TPM_RC_RETRY",
 	0x923: "TPM_RC_NV_UNAVAILABLE",
 	0x924: "TPM_RC_NOT_USED",
-}
-
-func rcLabel(rc uint32) string {
-	if rc >= 0x910 && rc <= 0x917 {
-		return fmt.Sprintf("TPM_RC_REFERENCE_H%d", rc-0x910)
-	}
-	if rc >= 0x918 && rc <= 0x91F {
-		return fmt.Sprintf("TPM_RC_REFERENCE_S%d", rc-0x918)
-	}
-	if name, ok := rcNames[rc]; ok {
-		return name
-	}
-	base := rc & 0xBF
-	if name, ok := rcNames[base]; ok {
-		return name
-	}
-	return fmt.Sprintf("TPM_RC_0x%03X", rc)
 }

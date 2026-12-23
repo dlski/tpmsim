@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"example.org/tpmsim/internal/ekcert"
+	"github.com/dlski/tpmsim/tpmsim/internal/ekcert"
 )
 
 // ErrUnknownURL reports an issuer or revocation list outside this device.

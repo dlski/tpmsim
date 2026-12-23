@@ -55,8 +55,6 @@ export function matchesRow(row, v, state) {
     });
 }
 
-// The projection is ordered by (bank, index). Render only indices in this
-// capture, including sparse banks and filtered subsets.
 function bankGrid(fragment, pcr) {
   const title = node('h4', 'bank-name', pcr.Algorithm, text(bankCode(pcr), 'mono'));
   const grid = node('div', 'indices');
@@ -131,6 +129,7 @@ export function renderRows(rows, visible, { mode, id, events, livePage, navigate
     b.tabIndex = selected ? 0 : -1;
     if (selected) b.setAttribute('aria-current', 'true');
     if (row.PCR) {
+      // Rows must be grouped by bank. Indices may be sparse after filtering.
       if (prev?.PCR?.Bank !== row.PCR.Bank) grid = bankGrid(group, row.PCR);
       const marked = recorded.has(row.ID);
       b.className = 'pcr-index' + (marked ? ' recorded' : '');

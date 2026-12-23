@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -60,8 +60,8 @@ func TestPolicyTimeAfterClearStart(t *testing.T) {
 				t.Fatalf("after start: %+v", r.CurrentTime)
 			}
 			handle, _ := startPolicySecretSession(t, tr, tpm2.TPMSEPolicy)
-			// Empty nonce names an absolute time, rounded to whole seconds
-			// by the reference algorithm. Equality is still valid.
+			// An empty nonce selects an absolute deadline in whole
+			// seconds. Equality is still valid.
 			request := tpm2.PolicySecret{AuthHandle: tpm2.TPMRHEndorsement, PolicySession: handle, Expiration: 3}
 			start := now
 			for _, seconds := range []int{0, 2, 3, 4} {

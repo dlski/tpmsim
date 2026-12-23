@@ -1,7 +1,7 @@
 package tpmsim
 
 import (
-	"example.org/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 
 	"bytes"
 	"crypto/aes"
@@ -13,7 +13,7 @@ import (
 	"encoding/binary"
 	"math/big"
 
-	tpmalg "example.org/tpmsim/internal/alg"
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -142,10 +142,9 @@ func mobilityParentIssue(pub *tpm2.TPMTPublic) (tpm2.TPMRC, string) {
 }
 
 // cmdDuplicate implements TPM2_Duplicate (Part 3 §13.1).
-// Validate the duplication profile and issue the standard TCG outer duplication
-// wrapper with no optional inner wrapper.
+// Requires a DUP policy bound to this command. Only the outer wrapper is
+// supported.
 func cmdDuplicate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	// authorize already required a real DUP policy tied to this command.
 	child, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
 		return nil, nil, err
@@ -153,8 +152,8 @@ func cmdDuplicate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if child.sequence != nil || child.external || child.Public == nil {
 		return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
 	}
-	// Reference order: fixedParent and null nameAlg are checked before the new
-	// parent and the wrapper parameters.
+	// Check fixedParent and null nameAlg before the new parent or wrapper
+	// so the object error takes precedence.
 	if child.Public.ObjectAttributes.FixedParent {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
@@ -186,8 +185,7 @@ func cmdDuplicate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		}
 	}
 
-	// Match the reference's wrapper-size validation before applying the
-	// narrower profile restrictions.
+	// Check wire sizes before applying the narrower profile limits.
 	if child.Public.ObjectAttributes.EncryptedDuplication {
 		if symAlg == tpm2.TPMAlgNull {
 			return nil, nil, wire.ParamError(tpm2.TPMRCSymmetric, 2)
@@ -366,9 +364,8 @@ func mobilitySensitiveSigner(pub *tpm2.TPMTPublic, sensitive *tpm2.TPMTSensitive
 }
 
 // cmdImport implements TPM2_Import (Part 3 §13.3).
-// Validate the parent/public profiles and standard outer container, then
-// reinstall the recovered key through the simulator's private envelope for
-// TPM2_Load.
+// Convert the standard outer wrapper into a device-local private area for
+// Load.
 func cmdImport(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	parent, err := s.objectAt(c.handles[0], 1)
 	if err != nil {
@@ -389,8 +386,8 @@ func cmdImport(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 
-	// Reference validation order: fixed attributes, parent storage profile,
-	// wrapper parameter sizes, outer seed, name, duplicate, then object load.
+	// Preserve refusal order across the fixed attributes, storage parent,
+	// wrapper sizes and outer seed before unpacking the duplicate.
 	attrs := pub.ObjectAttributes
 	if attrs.FixedTPM || attrs.FixedParent {
 		return nil, nil, wire.ParamError(tpm2.TPMRCAttributes, 2)

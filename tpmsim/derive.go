@@ -1,6 +1,6 @@
 package tpmsim
 
-import "example.org/tpmsim/internal/keygen"
+import "github.com/dlski/tpmsim/tpmsim/internal/keygen"
 
 // DeriveKey reproduces a seeded test key given a label and key kind.
 // Supported kinds are P-256, P-384, P-521, Ed25519, X25519, RSA-2048,

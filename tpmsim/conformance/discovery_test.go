@@ -1,7 +1,7 @@
 package conformance_test
 
 import (
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 	"testing"
 )
@@ -13,7 +13,7 @@ func TestCommandDiscovery(t *testing.T) {
 		count   int
 	}{
 		{"default", tpmsim.DefaultProfile(), 24},
-		{"platform", tpmsim.DefaultProfile().WithNVBufferMax(128).WithPlatformCommands(), 92},
+		{"platform", tpmsim.DefaultProfile().WithNVBufferMax(128).WithPlatformCommands(), 96},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openBasicProfile(t, tc.profile)

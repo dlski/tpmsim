@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
 
-// rawPolicySession sends a precisely chosen request authorization area for a
-// real policy session started out of band. go-tpm's policy session computes the
-// HMAC itself, which would hide the wrong-HMAC and empty-auth cases.
+// rawPolicySession supplies the exact authorization bytes, including an empty
+// field or an intentionally incorrect HMAC.
 type rawPolicySession struct {
 	handle   tpm2.TPMHandle
 	nonce    []byte
@@ -171,10 +170,8 @@ func policySign(tr transport.TPM, key *tpm2.CreatePrimaryResponse, auth tpm2.Ses
 	return err
 }
 
-// TestPolicyAuthorization checks the policy-session authorization behaviour of
-// TPM2_ActivateCredential and TPM2_Sign against the reference: the same
-// supported command on each side, with response code, session index and state
-// changes.
+// TestPolicyAuthorization checks both the response and the remaining session
+// state after ActivateCredential and Sign.
 func TestPolicyAuthorization(t *testing.T) {
 	t.Run("valid-empty-auth-succeeds-and-resets-policy", func(t *testing.T) {
 		s := newTPM(t, tpmsim.WithSeed([]byte("p01-policy-valid")))
@@ -190,8 +187,8 @@ func TestPolicyAuthorization(t *testing.T) {
 		if !bytes.Equal(got, a.secret) {
 			t.Fatalf("recovered %q, want %q", got, a.secret)
 		}
-		// The reference resets the policy digest after a successful use when
-		// continueSession is set, so the session cannot authorize again.
+		// Expect successful use to reset the policy digest even with
+		// continueSession set.
 		if d := policyDigest(t, s.Transport(), ps); !bytes.Equal(d, make([]byte, 32)) {
 			t.Fatalf("policy digest after successful use = %x, want 32 zero bytes", d)
 		}
@@ -292,9 +289,8 @@ func TestPolicyAuthorization(t *testing.T) {
 				t.Fatalf("wrong password %d: rc=0x%03x, want TPM_RC_AUTH_FAIL | session 1", i+1, rc)
 			}
 		}
-		// The entity is now DA locked out. A policy session without
-		// PolicyAuthValue/PolicyPassword does not check DA, so the reference
-		// still authorizes the valid policy.
+		// A policy that requires neither PolicyAuthValue nor
+		// PolicyPassword can still authorize this locked-out entity.
 		ps := validPolicySession(t, tr)
 		if rc := sign(newRawPolicySession(ps, true, nil)); rc != 0 {
 			t.Fatalf("valid policy session during lockout: rc=0x%03x, want success", rc)
@@ -368,9 +364,8 @@ func TestPolicyAuthorization(t *testing.T) {
 	})
 }
 
-// TestPolicyResponseNonceRandFailure checks that a policy session whose fresh
-// response nonce cannot be drawn answers TPM_RC_FAILURE instead of leaving the
-// session with an empty nonce, and that the refusal does not spend the policy.
+// A failed nonce draw must return TPM_RC_FAILURE without spending the policy
+// or publishing an empty nonce.
 func TestPolicyResponseNonceRandFailure(t *testing.T) {
 	r := &failingRand{left: 1 << 20}
 	s := newTPM(t, tpmsim.WithSeed([]byte("p01-policy-nonce-rand")), tpmsim.WithRand(r))

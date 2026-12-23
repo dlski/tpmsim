@@ -4,7 +4,7 @@ package tpmsimtest
 import (
 	"testing"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 )
 
 // New opens an enrollment device and closes it when the test ends.

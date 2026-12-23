@@ -30,3 +30,38 @@ check-commands:
 
 update-commands:
 	CGO_ENABLED=0 go run tools/commands.go -write
+
+.PHONY: check-modules vet race test-consumer
+
+check-modules:
+	CGO_ENABLED=0 go test tools/release/main.go tools/release/main_test.go
+	@set -e; for dir in tpmsim tpmaudit refsim; do \
+		go -C $$dir mod tidy -diff; \
+		go -C $$dir mod verify; \
+	done
+
+vet:
+	CGO_ENABLED=0 go -C tpmsim vet ./...
+	CGO_ENABLED=0 go -C tpmaudit vet ./...
+	CGO_ENABLED=1 go -C refsim vet ./...
+
+race:
+	CGO_ENABLED=1 go -C tpmsim test -race -shuffle=on -count=1 ./...
+	CGO_ENABLED=1 go -C tpmaudit test -race -shuffle=on -count=1 ./...
+
+test-consumer:
+	sh tools/test-consumer.sh
+
+.PHONY: fuzz-smoke check-core-release check-viewer-release
+
+fuzz-smoke:
+	@set -e; for target in FuzzWireProtocol FuzzCommandLifecycle FuzzEventHandling; do \
+		CGO_ENABLED=0 go -C tpmsim test ./conformance -run '^$$' -fuzz "^$$target$$" -fuzztime=3s -parallel=2; \
+	done
+
+check-core-release:
+	CGO_ENABLED=0 go run tools/release/main.go tpmsim
+
+check-viewer-release:
+	CGO_ENABLED=0 go run tools/release/main.go tpmaudit
+	CGO_ENABLED=0 go -C tpmaudit build -mod=readonly ./...

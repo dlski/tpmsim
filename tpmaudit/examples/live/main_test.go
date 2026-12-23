@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 )
 
 func TestCompletedCapture(t *testing.T) {

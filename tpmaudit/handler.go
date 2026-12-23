@@ -14,12 +14,11 @@ import (
 	"strconv"
 	"strings"
 
-	"example.org/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
-// Source is the narrow read-only view consumed by Handler. Snapshot and
-// TraceAfter return owned values; Handler never calls back into the device
-// while holding a lock and never issues commands.
+// Source supplies read-only observations to Handler. Snapshot and TraceAfter
+// must return detached values that remain valid across subsequent calls.
 type Source interface {
 	Snapshot() (inspect.Snapshot, error)
 	TraceAfter(cursor uint64, limit int) (inspect.Page, error)
@@ -40,8 +39,9 @@ type auditHandler struct {
 	source Source
 }
 
-// Handler returns an ordinary read-only http.Handler over source. Only GET and
-// HEAD are accepted.
+// Handler returns a read-only http.Handler for GET and HEAD. Mount it at the
+// server root because links and assets use root-relative URLs. It issues no
+// TPM commands and holds no lock while calling the source.
 func Handler(source Source) http.Handler {
 	return &auditHandler{source: source}
 }
@@ -183,8 +183,8 @@ func (h *auditHandler) notFound(w http.ResponseWriter, r *http.Request) {
 		"The requested page does not exist in this viewer.")
 }
 
-// loadPreview prefers a single command boundary. Sources that implement
-// only Snapshot and TraceAfter still get a preview capped at that cursor.
+// loadPreview prefers a single command boundary. For separate snapshot and
+// trace reads, cap the preview at the snapshot cursor.
 func (h *auditHandler) loadPreview(w http.ResponseWriter, r *http.Request, nav, title string) (inspect.Snapshot, inspect.Page, string, bool) {
 	if h.source == nil {
 		h.notice(w, r, http.StatusServiceUnavailable, nav, title, "View unavailable", "No observation source is configured.")

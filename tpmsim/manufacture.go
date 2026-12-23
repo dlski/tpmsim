@@ -7,12 +7,40 @@ import (
 	"io"
 	"time"
 
-	"example.org/tpmsim/internal/ekcert"
-	"example.org/tpmsim/internal/keygen"
+	"github.com/dlski/tpmsim/tpmsim/internal/ekcert"
+	"github.com/dlski/tpmsim/tpmsim/internal/keygen"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// manufacture creates a fresh TPM: hierarchy seeds, EK CA and EK certificates.
+// validateIdentity checks manufacture inputs only. A restored device retains
+// its original identity.
+func validateIdentity(v Vendor, algs []EKAlg) error {
+	if v.Manufacturer != "" {
+		if len(v.Manufacturer) != 4 {
+			return fmt.Errorf("tpmsim: manufacturer must be four ASCII bytes")
+		}
+		for _, r := range v.Manufacturer {
+			if r > 127 {
+				return fmt.Errorf("tpmsim: manufacturer must be four ASCII bytes")
+			}
+		}
+	}
+	if len(v.Model) > 16 {
+		return fmt.Errorf("tpmsim: model exceeds 16 bytes")
+	}
+	seen := make(map[EKAlg]bool)
+	for _, alg := range algs {
+		if alg.nvIndex() == 0 {
+			return fmt.Errorf("tpmsim: unsupported EK algorithm %d", int(alg))
+		}
+		if seen[alg] {
+			return fmt.Errorf("tpmsim: duplicate EK algorithm %s", alg)
+		}
+		seen[alg] = true
+	}
+	return nil
+}
+
 func (s *TPM) manufacture(supplied *CA) error {
 	labels := []struct {
 		dst *[]byte
@@ -61,6 +89,11 @@ func (s *TPM) manufacture(supplied *CA) error {
 	if ca.Cert == nil || ca.Key == nil {
 		return fmt.Errorf("tpmsim: EKCA needs both Cert and Key: %w", ErrState)
 	}
+	for i, cert := range ca.Chain {
+		if cert == nil {
+			return fmt.Errorf("tpmsim: nil EKCA chain certificate at index %d: %w", i, ErrState)
+		}
+	}
 	s.device.ekCA = ca
 	if len(ca.Chain) > 0 {
 		s.device.ekRoot = ca.Chain[len(ca.Chain)-1]
@@ -70,6 +103,7 @@ func (s *TPM) manufacture(supplied *CA) error {
 
 	s.device.persistent = make(map[tpm2.TPMHandle]*object)
 	s.device.nv = newNVStore()
+	s.device.commandAudit = defaultCommandAudit()
 	s.device.eks = map[EKAlg]*ekInfo{}
 	for _, alg := range s.cfg.ekAlgs {
 		if err := s.makeEK(alg, notBefore, notAfter); err != nil {

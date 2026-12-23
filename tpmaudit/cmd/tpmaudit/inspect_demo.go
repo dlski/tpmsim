@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"example.org/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
@@ -31,7 +31,6 @@ func platformDemo(device *tpmsim.TPM) error {
 	return exerciseCounterLock(tr)
 }
 
-// Leave only the persistent installation after flushing its transient source.
 func persistOwnerParent(tr transport.TPM) error {
 	parent, err := (tpm2.CreatePrimary{
 		PrimaryHandle: tpm2.TPMRHOwner,

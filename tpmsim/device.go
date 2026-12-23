@@ -7,12 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"example.org/tpmsim/internal/trace"
+	"github.com/dlski/tpmsim/tpmsim/internal/trace"
 
 	"github.com/google/go-tpm/tpm2"
 )
 
-// hierarchySeeds holds the three persistent hierarchy seeds.
 type hierarchySeeds struct {
 	Endorsement []byte
 	Owner       []byte
@@ -27,7 +26,6 @@ type hierarchyProofs struct {
 	Platform    []byte
 }
 
-// daState is the dictionary-attack state.
 type daState struct {
 	// A failed lockoutAuth disables that credential independently of failedTries.
 	RecoveryDisabled  bool
@@ -48,7 +46,6 @@ const (
 	nvProvisionedEK
 )
 
-// nvArea is one defined NV index.
 type nvArea struct {
 	origin  nvOrigin
 	Index   tpm2.TPMHandle
@@ -58,7 +55,6 @@ type nvArea struct {
 	Auth    []byte
 }
 
-// pcrBank is one allocated PCR bank.
 type pcrBank struct {
 	Alg    tpm2.TPMAlgID
 	Digest int
@@ -84,7 +80,6 @@ type object struct {
 	ParentLifetime uint64 // lifetime ID of Parent when it was a loaded object
 }
 
-// session is one loaded authorization session.
 type session struct {
 	Audit      sessionAudit
 	Assertions policyAssertions
@@ -119,7 +114,6 @@ type ekInfo struct {
 	Priv   crypto.Signer
 }
 
-// shutdownKind records what the last TPM2_Shutdown asked for.
 type shutdownKind int
 
 const (
@@ -128,8 +122,8 @@ const (
 	shutdownState
 )
 
-// openConfig is what Open copies from Options. It describes the host
-// integration, not the device, and changes when the integration changes.
+// openConfig holds host settings for one open instance. Slice fields belong to
+// the device.
 type openConfig struct {
 	clock       func() time.Time
 	rand        io.Reader
@@ -141,42 +135,46 @@ type openConfig struct {
 	ekAlgs      []EKAlg // owned by this TPM, never the caller's slice
 }
 
-// persistentState survives every start and is exactly what a state image
-// carries. It changes when the device's own semantics change.
+// persistentState groups device data retained across starts. Individual
+// commands and startup rules can still change its contents.
 type persistentState struct {
-	allocation pcrAllocation
-	hier       hierarchyState
-	daConfig   daParameters
-	persistent map[tpm2.TPMHandle]*object
-	seeds      hierarchySeeds
-	proofs     hierarchyProofs
-	ekCA       *CA
-	ekRoot     *x509.Certificate
-	eks        map[EKAlg]*ekInfo
-	nv         nvStore // defined indices and the counter high-water mark
-	da         daState
-	clockMS    uint64
-	resetCount uint32
-	restartCnt uint32
+	allocation   pcrAllocation
+	hier         hierarchyState
+	daConfig     daParameters
+	persistent   map[tpm2.TPMHandle]*object
+	seeds        hierarchySeeds
+	proofs       hierarchyProofs
+	ekCA         *CA
+	ekRoot       *x509.Certificate
+	eks          map[EKAlg]*ekInfo
+	nv           nvStore // defined indices and the counter high-water mark
+	da           daState
+	commandAudit commandAuditState
+	clockMS      uint64
+	resetCount   uint32
+	restartCnt   uint32
 }
 
-// startupState contains open-device resources. A restart preserves
-// reset-scoped fields, including saved contexts, but drops loaded slots.
+// startupState holds resources for the open device. An in-place platform
+// Restart preserves reset-scoped state, including saved session reservations,
+// but drops loaded slots.
 type startupState struct {
-	exclusiveAudit uint64
-	hier           hierarchyStartup
-	contexts       contextState
-	sessionMS      uint64 // monotonic session time across restarts and resumes
-	policyOriginMS uint64 // session time at the most recent Startup(CLEAR)
-	nullSeed       []byte
-	objects        objectSlots
-	sessions       sessionSlots
-	pcr            pcrState
-	started        bool
+	exclusiveAudit     uint64
+	hier               hierarchyStartup
+	contexts           contextState
+	sessionMS          uint64 // monotonic session time across restarts and resumes
+	policyOriginMS     uint64 // session time at the most recent Startup(CLEAR)
+	nullSeed           []byte
+	objects            objectSlots
+	sessions           sessionSlots
+	pcr                pcrState
+	commandAuditDigest []byte
+
+	started bool
 }
 
-// lifecycleState governs transitions between starts and between open and
-// closed. One owner decides counters, safety and snapshot behaviour.
+// lifecycleState tracks the current power cycle, pending shutdown and the
+// frozen image after Close.
 type lifecycleState struct {
 	ratePPM, rateCarry int64
 	elapsedMS          uint64     // TPM time since the current power-on, distinct from Clock
@@ -188,10 +186,10 @@ type lifecycleState struct {
 	frozen             []byte // the image frozen at Close
 }
 
-// derivedState is computed lazily from device state and is never imaged.
+// derivedState holds rebuildable data excluded from state images.
 type derivedState struct {
 	commandList []uint32         // TPMA_CC entries sorted by command code for the frozen profile
-	wrongEK     map[EKAlg][]byte // the substitute certificate Vectors reports
+	wrongEK     map[EKAlg][]byte // cached mismatched certificates for EK fixtures
 }
 
 // testState lives for one open instance and is never imaged.
@@ -222,10 +220,8 @@ type rwState struct {
 	has     bool
 }
 
-// TPM is one simulated TPM; all its methods are safe for concurrent use.
-//
-// The state is grouped by lifetime. A reader can tell at a glance what survives
-// a start, what a state image carries, and what belongs to one open instance.
+// TPM is one simulated TPM. Its methods are safe for concurrent use. Close the
+// device when all clients have finished.
 type TPM struct {
 	mu sync.Mutex
 

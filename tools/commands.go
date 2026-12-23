@@ -61,8 +61,8 @@ func main() {
 
 type row struct{ name, prefix string }
 
-// Section comments and operation metadata live in the device registry.
-// Resolve handler locations from Go declarations so line links follow edits.
+// Derive source links from declarations so ordinary edits cannot leave line
+// numbers stale.
 func readRegistry() []row {
 	fset := token.NewFileSet()
 	locations := map[string]string{}
@@ -91,7 +91,8 @@ func readRegistry() []row {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// The registry uses one section comment above each keyed command literal.
+	// Expect a standalone section comment immediately above each registry
+	// entry.
 	section := regexp.MustCompile("(?m)^\\s*// §([0-9]+\\.[0-9]+)\\s+tpm2\\.TPMCC\\w+:\\s*\\{")
 	name := regexp.MustCompile(`name:\s*"(TPM2_\w+)"`)
 	run := regexp.MustCompile(`run:\s*(\w+)`)

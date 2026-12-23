@@ -67,8 +67,9 @@ func TestPCRStateWorkflow(t *testing.T) {
 				t.Fatal(err)
 			}
 			eventHash := sha256.Sum256(event)
-			// The typed PCREvent response in go-tpm v0.9.8 is empty.
-			// Verify the four-bank counter delta and the measured SHA-256 value.
+			// Check the effect through the four-bank counter delta
+			// and the SHA-256 readback, independently of the event
+			// response.
 			check(initial+5*step, zero, sha256.Sum256(append(first[:], eventHash[:]...)))
 			if _, err := (tpm2.PCRReset{PCRHandle: tpm2.TPMHandle(16)}).Execute(tr); err != nil {
 				t.Fatal(err)

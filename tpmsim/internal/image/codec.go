@@ -14,8 +14,8 @@ import (
 const magic = "TPMSIMv1"
 const headerSize = len(magic) + 4 + sha256.Size
 
-// Encode preserves the original framing for all supported image versions.
-// Device code owns the payload schema and version selection.
+// Encode wraps a gob-encodable value. Include any schema version in the value
+// itself.
 func Encode(state any) ([]byte, error) {
 	var payload bytes.Buffer
 	if err := gob.NewEncoder(&payload).Encode(state); err != nil {
@@ -29,7 +29,8 @@ func Encode(state any) ([]byte, error) {
 	return append(out, payload.Bytes()...), nil
 }
 
-// Decode checks the envelope before decoding into a fresh state value.
+// Decode checks the envelope before decoding into dst. Supply a pointer to a
+// fresh value so omitted fields cannot retain old state.
 func Decode(data []byte, dst any) error {
 	if len(data) == 0 {
 		return errors.New("empty image")

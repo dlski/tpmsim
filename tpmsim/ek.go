@@ -13,7 +13,7 @@ import (
 	"math/big"
 	"time"
 
-	"example.org/tpmsim/internal/ekcert"
+	"github.com/dlski/tpmsim/tpmsim/internal/ekcert"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -35,7 +35,6 @@ func (s *TPM) newSerial() (*big.Int, error) {
 	return new(big.Int).SetBytes(b), nil
 }
 
-// keyKind maps a TPMT_PUBLIC to the DeriveKey kind name.
 func keyKind(tmpl *tpm2.TPMTPublic) (string, error) {
 	switch tmpl.Type {
 	case tpm2.TPMAlgRSA:
@@ -70,7 +69,6 @@ func keyKind(tmpl *tpm2.TPMTPublic) (string, error) {
 	return "", fmt.Errorf("unsupported key type %d", tmpl.Type)
 }
 
-// fillUnique writes the public point of priv into tmpl.Unique.
 func fillUnique(tmpl *tpm2.TPMTPublic, priv crypto.Signer) error {
 	switch pub := priv.Public().(type) {
 	case *rsa.PublicKey:
@@ -109,7 +107,6 @@ func objectName(tmpl *tpm2.TPMTPublic) ([]byte, error) {
 	return n.Buffer, nil
 }
 
-// curveByName maps a DeriveKey kind name to a curve.
 func curveByName(kind string) elliptic.Curve {
 	switch kind {
 	case "P-384":
@@ -232,9 +229,8 @@ func (s *TPM) wrongEKCert(alg EKAlg) []byte {
 	return cert
 }
 
-// clonePublic returns an independent copy of a public key, so a caller cannot
-// reach the key the TPM signs with. It round-trips through PKIX, which avoids
-// the deprecated raw coordinate fields.
+// clonePublic round-trips through PKIX so the result shares no mutable key
+// material with the device.
 func clonePublic(k crypto.PublicKey) crypto.PublicKey {
 	if k == nil {
 		return nil
