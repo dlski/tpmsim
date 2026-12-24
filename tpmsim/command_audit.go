@@ -185,7 +185,7 @@ func cmdGetCommandAuditDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	inScheme, err := attestExtraParseScheme(c.p, 2)
+	inScheme, err := attestExtraParseScheme(c.p, 2, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,11 +203,14 @@ func cmdGetCommandAuditDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	w.U16(uint16(a.Alg))
 	w.TPM2B(s.startup.commandAuditDigest)
 	w.TPM2B(a.commandDigest())
-	out, err := s.attestExtraSign(signer, sc, w.Bytes())
+	out, err := s.signAttestation(signer, sc, w.Bytes())
 	if err != nil {
 		return nil, nil, err
 	}
 	if signer != nil {
+		if err := s.checkResponseSize(c, len(out)); err != nil {
+			return nil, nil, err
+		}
 		s.startup.commandAuditDigest = nil
 	}
 	return nil, out, nil

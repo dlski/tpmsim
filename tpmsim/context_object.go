@@ -47,9 +47,9 @@ func loadTransient(ctx *tpm2.TPMSContext, dec *gob.Decoder) (*object, error) {
 		}
 		return decodeObject(*saved.Private)
 	}
-	pub, err := tpm2.Unmarshal[tpm2.TPMTPublic](saved.PublicOnly)
+	area, err := decodePublic(saved.PublicOnly)
 	if err != nil {
 		return nil, err
 	}
-	return externalObject(pub, ctx.Hierarchy)
+	return area.external(ctx.Hierarchy)
 }

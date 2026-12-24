@@ -60,7 +60,7 @@ func TestPersistentImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	img.Objects = append(img.Objects, img.Objects[0])
-	tmp := &TPM{profile: DefaultProfile().WithPlatformCommands()}
+	tmp := &TPM{profile: s.profile}
 	if err := tmp.restorePersistent(img); !errors.Is(err, ErrState) {
 		t.Fatalf("duplicate handle: %v", err)
 	}

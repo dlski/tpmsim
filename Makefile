@@ -1,7 +1,7 @@
 # Run each sibling module independently, even if a parent has a go.work.
 export GOWORK := off
 
-.PHONY: test test-core test-audit test-reference test-swtpm coverage example check-commands update-commands
+.PHONY: test test-core test-audit test-reference test-swtpm test-fwtpm coverage example check-commands update-commands
 
 test: test-core test-audit check-commands
 
@@ -17,6 +17,10 @@ test-reference:
 test-swtpm:
 	TPMSIM_SWTPM=1 CGO_ENABLED=1 go -C refsim test -count=1 ./...
 
+test-fwtpm:
+	@test -n "$$TPMSIM_FWTPM" || { echo "Set TPMSIM_FWTPM to the fwTPM server binary (see docs/conformance/fwtpm.md)" >&2; exit 1; }
+	CGO_ENABLED=1 go -C refsim test -v -count=1 -run '^TestFWTPM(Digest)?$$' .
+
 # Include code reached through public-API tests in the conformance directory.
 coverage:
 	CGO_ENABLED=0 go -C tpmsim test -count=1 -coverpkg=./... -coverprofile=../coverage.out ./...
@@ -24,6 +28,8 @@ coverage:
 
 example:
 	CGO_ENABLED=0 go -C tpmsim run ../examples/observe.go
+	CGO_ENABLED=0 go -C tpmsim run ../examples/mlkem/main.go
+	CGO_ENABLED=0 go -C tpmsim run ../examples/mldsa/main.go
 
 check-commands:
 	CGO_ENABLED=0 go run tools/commands.go

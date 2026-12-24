@@ -14,11 +14,13 @@ import (
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// MakeCredential is the software side of TPM2_MakeCredential for an EK public
-// area; it returns the TPM2B buffers without their size prefix.
+// MakeCredential is the software side of TPM2_MakeCredential for a low-range RSA or ECC EK.
+// For ML-KEM use mlkem768.Public.LabeledKey with tpm2.CreateCredential.
+// MakeCredential returns the TPM2B buffers without their size prefix.
 func MakeCredential(ek *tpm2.TPMTPublic, name tpm2.TPM2BName, secret []byte, rng io.Reader) (idObject, encSecret []byte, err error) {
 	if rng == nil {
 		rng = rand.Reader
@@ -105,7 +107,7 @@ const maxECCKeyBytes = 80
 // recoverCredential preserves refusal order. Check keyHandle first, then the
 // encrypted secret (parameter 2) before the credential blob (parameter 1).
 func recoverCredential(ek *object, akName, blob, secret []byte) ([]byte, error) {
-	if err := checkDecryptKey(ek); err != nil {
+	if err := checkDecryptKey(ek, 2); err != nil {
 		return nil, err
 	}
 	nameAlg := ek.Public.NameAlg
@@ -144,7 +146,15 @@ func recoverCredential(ek *object, akName, blob, secret []byte) ([]byte, error) 
 		return nil, wire.ParamError(tpm2.TPMRCIntegrity, 1)
 	}
 
-	symKey := tpm2.KDFa(hash, seed, "STORAGE", akName, nil, 128)
+	bits := 128
+	if ek.kem != nil {
+		p, err := ek.kemPublic()
+		if err != nil {
+			return nil, err
+		}
+		bits = int(p.SymmetricBits)
+	}
+	symKey := tpm2.KDFa(hash, seed, "STORAGE", akName, nil, bits)
 	block, err := aes.NewCipher(symKey)
 	if err != nil {
 		return nil, wire.Errorf(tpm2.TPMRCFailure, "tpmsim: %v", err)
@@ -172,12 +182,10 @@ func recoverCredential(ek *object, akName, blob, secret []byte) ([]byte, error) 
 	return credential, nil
 }
 
-// checkDecryptKey requires an asymmetric restricted decryption key. Even a
-// loaded signing key gets TPM_RC_TYPE on handle 2.
-func checkDecryptKey(ek *object) error {
-	if (ek.Public.Type != tpm2.TPMAlgRSA && ek.Public.Type != tpm2.TPMAlgECC) ||
+func checkDecryptKey(ek *object, position int) error {
+	if (ek.Public.Type != tpm2.TPMAlgRSA && ek.Public.Type != tpm2.TPMAlgECC && ek.Public.Type != mlkem768.Algorithm) ||
 		!ek.Public.ObjectAttributes.Decrypt || !ek.Public.ObjectAttributes.Restricted {
-		return wire.HandleError(tpm2.TPMRCType, 2)
+		return wire.HandleError(tpm2.TPMRCType, position)
 	}
 	return nil
 }
@@ -187,6 +195,9 @@ const maxDigestSize = wire.MaxDigestSize
 // recoverSecret unwraps a TPM secret under a decryption key. The label
 // separates activation credentials (IDENTITY) from session salts (SECRET).
 func recoverSecret(ek *object, hash crypto.Hash, secret []byte, label string) ([]byte, error) {
+	if ek.Public.Type == mlkem768.Algorithm {
+		return ek.recoverKEMSecret(hash, secret, label)
+	}
 	switch key := ek.Priv.(type) {
 	case *rsa.PrivateKey:
 		if len(secret) != key.Size() {
@@ -271,4 +282,17 @@ func parseECCPoint(secret []byte) (x, y []byte, err error) {
 		return nil, nil, err
 	}
 	return x, y, nil
+}
+
+func (ek *object) recoverKEMSecret(hash crypto.Hash, secret []byte, label string) ([]byte, error) {
+	if ek.kem == nil {
+		return nil, wire.ParamError(tpm2.TPMRCValue, 2)
+	}
+	k, err := ek.kem.Decapsulate(secret)
+	if err != nil {
+		return nil, wire.ParamError(tpm2.TPMRCSize, 2)
+	}
+	// Part 1 §47.4, equation 67. K is the FIPS 203 output (32 bytes,
+	// Part 2 Table 205) despite the 64-byte description below the equation.
+	return tpm2.KDFa(hash, k, label, secret, ek.kem.EncapsulationKey().Bytes(), hash.Size()*8), nil
 }

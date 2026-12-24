@@ -10,6 +10,8 @@ import (
 	"errors"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -23,7 +25,7 @@ type objectImage struct {
 	Public        []byte // canonical TPMT_PUBLIC
 	QualifiedName []byte
 	Auth          []byte
-	Key           []byte // PKCS#8 private key for RSA/ECC
+	Key           []byte // PKCS#8 for RSA/ECC, private seed for ML-KEM or ML-DSA
 	Sealed        []byte // sealed plaintext for keyed-hash objects
 }
 
@@ -31,7 +33,10 @@ func encodeObject(o *object) (objectImage, error) {
 	if o == nil || o.Public == nil {
 		return objectImage{}, errors.New("tpmsim: nil object")
 	}
-	area := tpm2.Marshal(*o.Public)
+	area := o.Area
+	if o.Public.Type != mlkem768.Algorithm && o.Public.Type != mldsa65.Algorithm {
+		area = tpm2.Marshal(*o.Public)
+	}
 	if len(o.Area) != 0 && !bytes.Equal(o.Area, area) {
 		return objectImage{}, errors.New("tpmsim: object public area mismatch")
 	}
@@ -56,6 +61,17 @@ func encodeObject(o *object) (objectImage, error) {
 			return objectImage{}, errors.New("tpmsim: inconsistent sealed object")
 		}
 		img.Sealed = append([]byte(nil), o.sealed...)
+
+	case mldsa65.Algorithm:
+		if o.kem != nil || len(o.sealed) != 0 || !o.validDSAIdentity() {
+			return objectImage{}, errors.New("tpmsim: invalid ML-DSA object")
+		}
+		img.Key = o.mlSeed()
+	case mlkem768.Algorithm:
+		if o.kem == nil || o.Priv != nil || len(o.sealed) != 0 || !o.validKEMIdentity() {
+			return objectImage{}, errors.New("tpmsim: invalid ML-KEM object")
+		}
+		img.Key = o.kem.Bytes()
 	default:
 		return objectImage{}, errors.New("tpmsim: unsupported object type")
 	}
@@ -66,14 +82,18 @@ func decodeObject(img objectImage) (*object, error) {
 	if !imageHierarchyOK(img.Hierarchy) {
 		return nil, errors.New("tpmsim: invalid object hierarchy")
 	}
-	pub, err := tpm2.Unmarshal[tpm2.TPMTPublic](img.Public)
+	decoded, err := decodePublic(img.Public)
 	if err != nil {
 		return nil, errors.New("tpmsim: malformed object public")
 	}
-	area := tpm2.Marshal(*pub)
+	area := decoded.bytes()
 	if !bytes.Equal(area, img.Public) {
 		return nil, errors.New("tpmsim: noncanonical object public")
 	}
+	if decoded.isKEM() || decoded.isDSA() {
+		return restoreMLImage(img, decoded)
+	}
+	pub := decoded.header
 	if tpmalg.DigestSize(pub.NameAlg) == 0 {
 		return nil, errors.New("tpmsim: unsupported object name algorithm")
 	}

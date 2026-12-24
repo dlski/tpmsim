@@ -5,14 +5,16 @@ import (
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
 // cmdTestParms implements TPM2_TestParms (Part 3 §30.3).
 // Validate supported public parameters without allocating an object.
-func cmdTestParms(_ *TPM, c *cmdCtx) ([]byte, []byte, error) {
+func cmdTestParms(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	r := c.p
-	err := checkParameters(r)
+	err := s.checkParameters(r)
 	if r.Err() != nil {
 		return nil, nil, wire.ParamError(tpm2.TPMRCInsufficient, 1)
 	}
@@ -25,7 +27,7 @@ func cmdTestParms(_ *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, nil, nil
 }
 
-func checkParameters(r *wire.Reader) error {
+func (s *TPM) checkParameters(r *wire.Reader) error {
 	typ := tpm2.TPMAlgID(r.U16())
 	switch typ {
 	case tpm2.TPMAlgKeyedHash:
@@ -34,9 +36,30 @@ func checkParameters(r *wire.Reader) error {
 		}
 		return nil
 	case tpm2.TPMAlgRSA, tpm2.TPMAlgECC:
+		return checkRSAOrECCParameters(r, typ)
+
+	case mldsa65.Algorithm:
+		if !s.profile.families.mldsa {
+			return wire.ParamError(tpm2.TPMRCType, 1)
+		}
+		if rc := wire.ReadMLDSAParameters(r); rc != 0 {
+			return wire.ParamError(rc, 1)
+		}
+		return nil
+	case mlkem768.Algorithm:
+		if !s.profile.families.mlkem {
+			return wire.ParamError(tpm2.TPMRCType, 1)
+		}
+		if _, rc := wire.ReadMLKEMParameters(r); rc != 0 {
+			return wire.ParamError(rc, 1)
+		}
+		return nil
 	default:
 		return wire.ParamError(tpm2.TPMRCType, 1)
 	}
+}
+
+func checkRSAOrECCParameters(r *wire.Reader, typ tpm2.TPMAlgID) error {
 	// RSA and ECC share a TPMT_SYM_DEF_OBJECT and a scheme selector.
 	switch tpm2.TPMAlgID(r.U16()) {
 	case tpm2.TPMAlgNull:

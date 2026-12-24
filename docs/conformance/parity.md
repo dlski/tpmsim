@@ -2,18 +2,19 @@
 
 Use this table to answer *what did we actually compare?* The [command directory](../tcg/commands.md) gives the profile, TCG Part 3 clause and implementation for the same rows. The [scope notes](README.md) explain profile limits and the [reference guide](../../refsim/README.md) gives the commands to reproduce a result.
 
-All 96 commands have a case on both software references. 84 have matching outcomes for the stated checks and 12 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios.
+All 96 platform commands have a case on both software references. 84 have matching outcomes for the stated checks and 12 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios. The four optional commands have a separate [wolfTPM comparison](fwtpm.md) covering [ML-KEM](../architecture/mlkem.md#evidence) and [digest commands](../architecture/digest.md#evidence). The same peer exercises selected [ML-DSA-65](../architecture/mldsa.md) paths on existing commands. [OpenSSL quote verification](../../refsim/mldsa_openssl_test.go) checks signature interoperability. These runs leave the classical counts unchanged.
 
 | Evidence | Meaning |
 |---|---|
 | Both | The named case runs on tpmsim, Microsoft and swtpm. The row identifies any steps limited to one engine. |
 | Microsoft | The case runs on tpmsim and the Microsoft software TPM. |
 | Different | The case runs on both references. The row or its linked comparison records a difference in a field, supported input or response code. |
+| wolfTPM | The named case runs on tpmsim and the pinned fwTPM build. See linked results for differences. |
 | Local | A Go test exercises this behavior. An independent TPM comparison is still open for this row. |
 
 Each row names one primary test. A case may compare a return code, a host calculation, a public value or a later effect. Success applies only to the stated case. For example, an accepted protected command says nothing about every authorization combination. In migration tests the receiving device shares its public area and the sender returns the wrapped duplicate and encrypted seed. Each engine keeps its own storage keys, nonces and opaque contexts.
 
-The following supplemental comparisons run on both reference engines. [TestObjectAuthSize](../../refsim/object_auth_size_test.go) checks the credential boundaries of CreatePrimary, Create and ObjectChangeAuth for SHA-256, including follow-up use of the original and reloaded objects. [TestPasswordNonceSize and TestPolicyParameterEnd](../../refsim/command_boundaries_test.go) check session selectors on HierarchyChangeAuth and surplus bytes on PolicyRestart, PolicyAuthValue, PolicyPassword, PolicyGetDigest, PolicyCommandCode and PolicyCpHash. The latter test reads the policy digest after each refusal.
+The following supplemental comparisons run on both reference engines. [TestStorageParentRole](../../refsim/parent_role_test.go) checks that ECC Create and Load reject a signing parent at handle 1 with `0x18A`. It retries with a storage parent and signs with the original key. The [local matrix](../../tpmsim/conformance/parent_role_test.go) also covers ML-KEM children. [TestObjectAuthSize](../../refsim/object_auth_size_test.go) checks the credential boundaries of CreatePrimary, Create and ObjectChangeAuth for SHA-256, including follow-up use of the original and reloaded objects. [TestPasswordNonceSize and TestPolicyParameterEnd](../../refsim/command_boundaries_test.go) check session selectors on HierarchyChangeAuth and surplus bytes on PolicyRestart, PolicyAuthValue, PolicyPassword, PolicyGetDigest, PolicyCommandCode and PolicyCpHash. The latter test reads the policy digest after each refusal.
 
 Run `make test` for local checks and `make test-swtpm` for the full reference set. When a test moves, `make update-commands` refreshes the links. A reviewer must supply the scope and evidence for each new registry entry.
 
@@ -41,6 +42,8 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_ECDH_KeyGen` | Both | [TestAsymmetricECDHInterop](../../refsim/asymmetric_test.go#L290) | Compare shared points with the host and across the two TPM commands. Reject an invalid point. |
 | `TPM2_ECDH_ZGen` | Both | [TestAsymmetricECDHInterop](../../refsim/asymmetric_test.go#L290) | Compare shared points with the host and across the two TPM commands. Reject an invalid point. |
 | `TPM2_ECC_Parameters` | Different | [TestAsymmetricECCParameters](../../refsim/asymmetric_test.go#L462) | Check P-256 fields and unassigned curve refusal. Only the references return parameters for P-224. |
+| `TPM2_Encapsulate` | wolfTPM | [TestFWTPM](../../refsim/fwtpm_test.go#L110) | [Exchange public keys and ciphertext in both directions](fwtpm.md). Check restricted-key refusal separately. |
+| `TPM2_Decapsulate` | wolfTPM | [TestFWTPM](../../refsim/fwtpm_test.go#L110) | [Exchange public keys and ciphertext in both directions](fwtpm.md). Check restricted-key refusal separately. |
 | `TPM2_Hash` | Both | [TestFlowAgreement](../../refsim/flows_test.go#L253) | Use the resulting digest and validation ticket for restricted signing. |
 | `TPM2_HMAC` | Both | [TestStreamKeyedHashHMAC](../../refsim/streams_test.go#L107) | Compare the SHA-256 MAC with a host calculation and check the hash selector refusal. |
 | `TPM2_GetRandom` | Both | [TestPlatformParameterProtection](../../refsim/command_sessions_test.go#L18) | Verify the protected response contains eight bytes. No randomness assessment. |
@@ -57,7 +60,9 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_GetCommandAuditDigest` | Both | [TestCommandAuditDigestAndSignedReport](../../refsim/command_audit_test.go#L284) | Check the host-computed digest and signed report, then read the cleared digest. |
 | `TPM2_GetTime` | Both | [TestSignedEvidenceGetTime](../../refsim/signed_evidence_test.go#L181) | Check signed time against ReadClock bounds, firmware fields and invalid authority refusal. |
 | `TPM2_VerifySignature` | Both | [TestApprovedOwnerPolicy](../../refsim/owner_policy_test.go#L19) | Verify the authority signature and use the owner ticket to approve a policy. |
+| `TPM2_VerifyDigestSignature` | wolfTPM | [TestFWTPMDigest](../../refsim/fwtpm_digest_test.go#L15) | Match the fixed scheme and hash. Bind the hash to a digest verification ticket. [Peer results](../architecture/digest.md#evidence). |
 | `TPM2_Sign` | Both | [TestFlowAgreement](../../refsim/flows_test.go#L253) | Verify a restricted signature and reject a digest that does not match the ticket. |
+| `TPM2_SignDigest` | wolfTPM | [TestFWTPMDigest](../../refsim/fwtpm_digest_test.go#L15) | Use the fixed RSA or ECDSA scheme. Require a hash-check ticket for restricted signing. [Peer results](../architecture/digest.md#evidence). |
 | `TPM2_SetCommandCodeAuditStatus` | Both | [TestCommandAuditCapabilityAndStatus](../../refsim/command_audit_test.go#L215) | Read the audit list after edits and verify the configuration command remains selected. |
 | `TPM2_PCR_Extend` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | SHA-256 PCRs 7 and 16 agree on bytes. PCR 16 advances the counter only on platform and Microsoft. |
 | `TPM2_PCR_Event` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | Check PCR 16 value and counter delta (4 or 0). The typed client omits the returned digest list. |

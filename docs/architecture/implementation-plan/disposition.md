@@ -16,7 +16,7 @@ Each row starts with a method on the original device. Follow the link to the cur
 | D | `updateLockout` | [`daState.updateLockout`](../../../tpmsim/dictionary_attack.go) | Recompute lockout from the current count and threshold. |
 | P | `bank` | [`pcrState.bank`](../../../tpmsim/pcr.go) | Find an active bank by algorithm. |
 | P | `extendPCRs` | [`TPM.extendPCRs`](../../../tpmsim/pcr.go) | Applies the selected digests through pcrState and reports bank changes. |
-| O | `addObject` | [`TPM.addObject`](../../../tpmsim/objects.go) | Prepares a key with its resolved parent and installs it after allocation. |
+| O | `addObject` | [`TPM.prepareObject` and `TPM.publishLoadedObject`](../../../tpmsim/objects.go) | Prepare the key and parent binding, then publish the handle once the response fits. |
 | O | `addSequence` | [`TPM.addSequence`](../../../tpmsim/sequences.go) | Prepares hash or event state using active banks and shares the object allocator. |
 | O | `flushSequence` | [`TPM.flushSequence`](../../../tpmsim/sequences.go) | Removes the slot and reports the old lifetime. |
 | O | `freeObjectHandle` | [`objectSlots.allocate`](../../../tpmsim/object_slots.go) | Choose the first free key or sequence slot without installing it. |

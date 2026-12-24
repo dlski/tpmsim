@@ -4,6 +4,8 @@ import (
 	"sort"
 
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -41,6 +43,9 @@ var algTable = []algProperty{
 	{tpm2.TPMAlgCBC, 0x00000202},
 	{tpm2.TPMAlgCFB, 0x00000202},
 	{tpm2.TPMAlgECB, 0x00000202},
+
+	{mlkem768.Algorithm, 0x00000009},
+	{mldsa65.Algorithm, 0x00000109},
 }
 
 var platformCurves = [...]tpm2.TPMECCCurve{tpm2.TPMECCNistP256, tpm2.TPMECCNistP384, tpm2.TPMECCNistP521}
@@ -69,10 +74,20 @@ var permanentHandles = []tpm2.TPMHandle{
 func (s *TPM) implementsAlgorithm(id tpm2.TPMAlgID) bool {
 	for _, a := range algTable {
 		if a.Alg == id {
-			return !s.profile.platform || platformAlgorithm(id)
+			return s.algorithmEnabled(id)
 		}
 	}
 	return false
+}
+
+func (s *TPM) algorithmEnabled(id tpm2.TPMAlgID) bool {
+	if id == mldsa65.Algorithm {
+		return s.profile.families.mldsa
+	}
+	if id == mlkem768.Algorithm {
+		return s.profile.families.mlkem
+	}
+	return !s.profile.platform || platformAlgorithm(id)
 }
 
 func platformAlgorithm(id tpm2.TPMAlgID) bool {
@@ -102,7 +117,7 @@ func (s *TPM) capability(cap tpm2.TPMCap, property, count uint32) (data []byte, 
 		var w wire.Writer
 		var list []algProperty
 		for _, a := range algTable {
-			if uint32(a.Alg) >= property && (!s.profile.platform || platformAlgorithm(a.Alg)) {
+			if uint32(a.Alg) >= property && s.algorithmEnabled(a.Alg) {
 				list = append(list, a)
 			}
 		}
@@ -297,15 +312,15 @@ func (s *TPM) tpmProperties() []tpmProperty {
 		{0x113, 3},
 		{0x114, 0xff},
 		{0x116, 0},
-		{0x117, 2048}, // TPM_PT_NV_INDEX_MAX
+		{0x117, uint32(s.profile.nvIndexMax)}, // TPM_PT_NV_INDEX_MAX
 		{0x118, 6},
 		{0x119, 4096},
 		{0x11a, 0x0d},
 		{0x11b, 6},
 		{0x11c, 0x100},
 		{0x11d, 0xff},
-		{0x11e, maxCommandSize},
-		{0x11f, maxCommandSize},
+		{0x11e, uint32(s.profile.frames.command)},
+		{0x11f, uint32(s.profile.frames.response)},
 		{0x120, 64},
 		{0x121, 0x560},
 		{0x122, 0x19c},
@@ -321,6 +336,11 @@ func (s *TPM) tpmProperties() []tpmProperty {
 		{0x12c, uint32(s.profile.nvBufferMax)}, // TPM_PT_NV_BUFFER_MAX
 		{0x12d, 1},
 		{0x12e, 1024},
+	}
+	if sets := s.profile.families.parameterSets(); sets != 0 {
+		props = append(props, tpmProperty{0x131, sets})
+	}
+	props = append(props, []tpmProperty{
 		{0x200, 1},
 		{0x201, 0},
 		{0x202, 0},
@@ -342,7 +362,7 @@ func (s *TPM) tpmProperties() []tpmProperty {
 		{0x212, 0},
 		{0x213, uint32(s.device.commandAudit.Counter >> 32)}, // TPM_PT_AUDIT_COUNTER_0
 		{0x214, uint32(s.device.commandAudit.Counter)},       // TPM_PT_AUDIT_COUNTER_1
-	}
+	}...)
 	if s.profile.platform {
 		s.platformProperties(props)
 	}
@@ -390,6 +410,13 @@ func (s *TPM) platformProperties(props []tpmProperty) {
 	for i, p := range props {
 		var n int
 		switch tpm2.TPMPT(p.ID) {
+		case tpm2.TPMPTDayofYear, tpm2.TPMPTYear:
+			if s.profile.defaultRevision != 185 || s.cfg.vendor.SpecRevision != 185 {
+				continue
+			}
+			// In v185 these report the errata level and zero. This profile
+			// implements selected v185 operations, without claiming an errata level.
+			n = 0
 		case tpm2.TPMPTPermanent:
 			if len(s.device.hier.OwnerAuth) > 0 {
 				n |= permanentOwnerAuthSet
@@ -415,7 +442,7 @@ func (s *TPM) platformProperties(props []tpmProperty) {
 		case tpm2.TPMPTLockoutCounter:
 			n = s.device.da.FailureCount
 		case tpm2.TPMPTMaxObjectContext, tpm2.TPMPTMaxSessionContext:
-			n = maxContextSize
+			n = s.profile.frames.context()
 		case tpm2.TPMPTContextGapMax:
 			n = contextGapMax
 		case tpm2.TPMPTHRNVIndex:

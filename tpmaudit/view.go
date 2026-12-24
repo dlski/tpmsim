@@ -418,6 +418,12 @@ func buildOverview(snap inspect.Snapshot, last *inspect.Record, lastState string
 		{Label: "PCR count", Value: strconv.Itoa(lim.PCRCount)},
 		{Label: "PCR banks", Value: bankText},
 	}
+	if lim.MaxResponseSize > 0 {
+		ov.Limits = append(ov.Limits, kv{Label: "Max response size", Value: fmt.Sprintf("%d bytes", lim.MaxResponseSize)})
+	}
+	if lim.MaxContextSize > 0 {
+		ov.Limits = append(ov.Limits, kv{Label: "Max context size", Value: fmt.Sprintf("%d bytes", lim.MaxContextSize)})
+	}
 	for _, a := range snap.Instance.Algorithms {
 		flags := algAttrNames(a.Attributes)
 		if len(flags) == 0 {

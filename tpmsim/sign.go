@@ -1,25 +1,26 @@
 package tpmsim
 
 import (
-	"github.com/dlski/tpmsim/tpmsim/internal/wire"
-
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha512"
 	"encoding/binary"
 	"io"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
 	"github.com/google/go-tpm/tpm2"
 )
 
 // signScheme is a resolved TPMT_SIG_SCHEME: the signature algorithm and the
 // hash algorithm it uses.
 type signScheme struct {
-	alg  tpm2.TPMAlgID // RSASSA, RSAPSS or ECDSA
-	hash tpm2.TPMAlgID // never TPM_ALG_NULL once resolved
+	alg  tpm2.TPMAlgID
+	hash tpm2.TPMAlgID // TPM_ALG_NULL for pure message signatures
 }
 
 func isSignScheme(keyType, alg tpm2.TPMAlgID) bool {
@@ -96,6 +97,9 @@ func asymSchemeHash(alg tpm2.TPMIAlgSigScheme, d *tpm2.TPMUAsymScheme) tpm2.TPMA
 // selectSignScheme requires an explicit scheme if the key has no default.
 // Otherwise a non-NULL input must match both the default scheme and hash.
 func selectSignScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (signScheme, bool) {
+	if pub.Type == mldsa65.Algorithm || in.Scheme == mldsa65.Algorithm {
+		return signScheme{}, false
+	}
 	objAlg, objHash := keyScheme(pub)
 	inHash := schemeHash(in)
 	switch {
@@ -112,6 +116,31 @@ func selectSignScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (signScheme, 
 			return signScheme{}, false
 		}
 		return signScheme{alg: in.Scheme, hash: inHash}, true
+	}
+}
+
+// signMessage receives the statement without its TPM2B size prefix.
+// TPM2_Sign receives a digest directly and must skip this step.
+func signMessage(rng io.Reader, priv crypto.Signer, sc signScheme, message []byte) ([]byte, error) {
+	switch sc.alg {
+	case tpm2.TPMAlgRSASSA, tpm2.TPMAlgRSAPSS, tpm2.TPMAlgECDSA:
+		digest, err := attestDigest(sc.hash, message)
+		if err != nil {
+			return nil, err
+		}
+		return signDigest(rng, priv, sc, digest)
+	case mldsa65.Algorithm:
+		key, ok := priv.(*mldsa.PrivateKey)
+		if !ok || key == nil || key.PublicKey().Parameters() != mldsa.MLDSA65() {
+			return nil, wire.Errorf(tpm2.TPMRCKey, "tpmsim: expected ML-DSA-65 key")
+		}
+		sig, err := key.Sign(nil, message, nil)
+		if err != nil {
+			return nil, wire.Errorf(tpm2.TPMRCFailure, "tpmsim: ML-DSA signing failed")
+		}
+		return sig, nil
+	default:
+		return nil, wire.Errorf(tpm2.TPMRCScheme, "tpmsim: unsupported message signature scheme")
 	}
 }
 

@@ -282,7 +282,7 @@ func describeEvent(r inspect.Record, stream string) supervisorEvent {
 	default:
 		e.Failed = true
 		e.Result = rcLabel(r.RC)
-		e.Reason = refusalReason(r.RC, len(r.Effects) != 0)
+		e.Reason = refusalReason(r.Command, r.RC, len(r.Effects) != 0)
 	}
 	var changes []string
 	for _, effect := range r.Effects {

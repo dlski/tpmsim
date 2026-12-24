@@ -20,9 +20,6 @@ const (
 	startUnorderly                    // a start with no orderly shutdown before it
 )
 
-// The null seed survives in-place platform restarts but never enters a host image.
-const nullSeedSize = 32
-
 // start resets elapsed time. Account for any outstanding interval on a running
 // device before starting it again.
 func (s *TPM) start(kind startKind) error {
@@ -45,7 +42,7 @@ func (s *TPM) startSeed(kind startKind) ([]byte, error) {
 	if s.keepsResetState(kind) {
 		return s.startup.nullSeed, nil
 	}
-	seed := make([]byte, nullSeedSize)
+	seed := make([]byte, s.profile.seedSize)
 	if _, err := io.ReadFull(s.cfg.rand, seed); err != nil {
 		return nil, fmt.Errorf("tpmsim: drawing the null seed: %w", err)
 	}

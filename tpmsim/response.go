@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 
+	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
@@ -38,6 +39,40 @@ func okResponse(sessions bool, handles, params, auth []byte) []byte {
 	return out
 }
 
+func (a *authSession) needsResponseHMAC(sess *session) bool {
+	return !sess.Assertions.Password && (len(a.auth) != 0 || len(sess.SessionKey) != 0 ||
+		a.includeAuth && len(a.responseAuthValue) != 0)
+}
+
+// Variable-size actions must check handles and parameters before publishing effects.
+func (s *TPM) checkResponseSize(c *cmdCtx, payload int) error {
+	if payload > s.responseCapacity(c) {
+		return wire.Errorf(tpm2.TPMRCSize, "tpmsim: response exceeds device limit")
+	}
+	return nil
+}
+
+// Enrollment draws its next nonce later, at the same width as the current nonce.
+func (s *TPM) responseCapacity(c *cmdCtx) int {
+	size := 10
+	if len(c.sessions) != 0 {
+		size += 4 // parameterSize
+	}
+	for i := range c.sessions {
+		a := &c.sessions[i]
+		size += 5 // nonce size, attributes and HMAC size
+		sess := s.startup.sessions.lookup(a.handle)
+		if sess == nil {
+			continue
+		}
+		size += len(sess.NonceTPM)
+		if a.needsResponseHMAC(sess) {
+			size += tpmalg.DigestSize(sess.Hash)
+		}
+	}
+	return s.profile.frames.response - size
+}
+
 // responseAuth commits the prepared nonces after the response bytes are
 // final. Each authorizing policy is consumed or reset exactly once.
 func (s *TPM) responseAuth(c *cmdCtx, params []byte) []byte {
@@ -59,11 +94,11 @@ func (s *TPM) responseAuth(c *cmdCtx, params []byte) []byte {
 		attrs := a.attrs & (0x01 | decryptParam | encryptParam | auditAttr | auditExclusiveAttr) // continueSession is decided by the caller
 		newNonce := a.responseNonce
 		var mac []byte
-		key := sess.SessionKey
-		if a.includeAuth {
-			key = concat(key, a.responseAuthValue)
-		}
-		if !sess.Assertions.Password && (len(a.auth) != 0 || len(key) != 0) {
+		if a.needsResponseHMAC(sess) {
+			key := sess.SessionKey
+			if a.includeAuth {
+				key = concat(key, a.responseAuthValue)
+			}
 			mac = sess.responseHMAC(c.cc, params, newNonce, a.nonce, attrs, key)
 		}
 		w.TPM2B(newNonce)

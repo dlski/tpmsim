@@ -2,13 +2,13 @@ package tpmsim
 
 import (
 	"crypto"
+	"crypto/mlkem"
 	"crypto/x509"
 	"io"
 	"sync"
 	"time"
 
 	"github.com/dlski/tpmsim/tpmsim/internal/trace"
-
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -68,8 +68,8 @@ type object struct {
 	clearOnStart   bool   // STClear on this object or any ancestor
 	sealed         []byte // sensitive contents of a loaded sealed object only
 	Handle         tpm2.TPMHandle
-	Public         *tpm2.TPMTPublic
-	Area           []byte // marshalled TPMT_PUBLIC
+	Public         *tpm2.TPMTPublic // common fields only for ML-KEM and ML-DSA
+	Area           []byte           // complete marshalled TPMT_PUBLIC
 	Name           []byte
 	QualifiedName  []byte // owned Qualified Name when the profile enables them
 	Auth           []byte
@@ -78,6 +78,9 @@ type object struct {
 	Hierarchy      tpm2.TPMHandle
 	Lifetime       uint64 // observation lifetime ID; 0 when observation is off
 	ParentLifetime uint64 // lifetime ID of Parent when it was a loaded object
+
+	// PQC key material. For ML-KEM, Priv stays nil even on a private object.
+	kem *mlkem.DecapsulationKey768
 }
 
 type session struct {
@@ -225,7 +228,7 @@ type rwState struct {
 type TPM struct {
 	mu sync.Mutex
 
-	profile Profile // resolved device profile frozen for this open
+	profile deviceProfile // resolved device profile frozen for this open
 	cfg     openConfig
 	device  persistentState
 	startup startupState

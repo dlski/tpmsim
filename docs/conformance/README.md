@@ -2,15 +2,18 @@
 
 The simulator implements selected TPM 2.0 behavior for Go tests. Its [command index](../tcg/commands.md) follows [TCG TPM Library Part 3 v185](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf). The 96 platform commands cover the mandatory names in [PC Client 1.06, Table 12](https://medias.cdn.trustedcomputinggroup.org/production/PC_Client_Specific_Platform_TPM_Profile_for_TPM_2p0_Version_1p06_pub_dfe1482304.pdf#page=34). Profiles, the reported revision property, and the document revision used for navigation have distinct purposes.
 
-The [parity table](parity.md) lists one executable case per command and links each of the 96 commands to a case on both software references. The entry count is a discovery measurement. Full parameter coverage, conditional profile support, physical firmware behavior and certification remain outside that claim.
+The [parity table](parity.md) lists one executable case per command and links each of the 96 platform commands to a case on both software references. The [wolfTPM comparison](fwtpm.md) covers the four optional commands and selected ML-DSA paths. [OpenSSL checks](../architecture/mlkem.md#evidence) cover interoperability separately. The entry count is a discovery measurement. Full parameter coverage, conditional profile support, physical firmware behavior and certification remain outside that claim.
 
 | Area | Scope |
 |---|---|
 | Enrollment | 24 commands. Passwords and unsalted policy or trial sessions. Historical signer Name and nonce behavior. |
 | Platform | Adds measured boot, HMAC and protected sessions, hierarchy controls, typed NV, contexts, persistence, signed session and command auditing and selected migration operations. |
+| [ML-KEM](../architecture/mlkem.md) | 98 commands. Platform plus ML-KEM-768 encapsulation and decapsulation. The default revision is 185. Saved images require the same builder option. |
+| [ML-DSA](../architecture/mldsa.md) | Restricted ML-DSA-65 attestation on the existing platform commands, with optional ML-KEM. Version 7 images require matching families. Streaming, external μ and digest-based ML-DSA operations are disabled. |
+| [Digest commands](../architecture/digest.md) | Platform plus sign and verify for fixed-scheme RSA and ECDSA. 98 commands alone or 100 with ML-KEM. Digest tickets bind the signing hash for PolicyAuthorize. |
 | Refusals | A short command buffer returns COMMAND_SIZE. Microsoft returned INSUFFICIENT for the two-byte frame. See the [NV write limits](#differences-by-command) for the enrollment exception. |
 | Device model | Locality zero, whole-bank allocation with SHA-256 retained, in-place STATE resume, immediate NV updates, simulated timing and lockout. No physical-presence signal, wear or firmware upgrade. |
-| Keys and migration | Issued EK certificates use RSA-2048 or P-256. Tested migration uses a P-256 signing child, RSA-2048 storage parent, SHA-256, AES-128-CFB outer protection and NULL inner wrapper. General migration templates, private LoadExternal and XOR protection are outside this scope. |
+| Keys and migration | Issued EK certificates use RSA-2048, P-256 or, with the extension, ML-KEM-768. Tested migration uses a P-256 signing child, RSA-2048 storage parent, SHA-256, AES-128-CFB outer protection and NULL inner wrapper. General migration templates, private LoadExternal and XOR protection are outside this scope. |
 | Persistence | Images, saved contexts and ordinary wrapped blobs are simulator-specific. Enrollment can read older plaintext test blobs. Treat all images as confidential. |
 
 ## Interpreting a result

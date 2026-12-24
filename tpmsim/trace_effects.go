@@ -86,6 +86,14 @@ func (o *observationState) traceCreatedObject(pub *tpm2.TPMTPublic, parentLifeti
 	if err != nil {
 		return
 	}
+	o.traceChildName(name, parentLifetime)
+}
+
+func (o *observationState) traceChildName(name []byte, parentLifetime uint64) {
+	rec := o.active
+	if rec == nil {
+		return
+	}
 	e := traceEffect{kind: traceEffectCreated, parentLifetime: parentLifetime}
 	n, trunc := setTraceBytes(e.name[:], name)
 	e.nameLen, e.hasName = n, true

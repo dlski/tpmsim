@@ -1,7 +1,9 @@
 package tpmsim
 
 import (
+	digestcmd "github.com/dlski/tpmsim/tpmsim/digest"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -26,13 +28,15 @@ func (s *TPM) checkResource(c *cmdCtx, i int, h tpm2.TPMHandle) error {
 		}
 		if o.external {
 			switch c.cc {
-			case tpm2.TPMCCContextSave, tpm2.TPMCCVerifySignature, tpm2.TPMCCReadPublic, tpm2.TPMCCMakeCredential, tpm2.TPMCCRSAEncrypt, tpm2.TPMCCECDHKeyGen:
+			case tpm2.TPMCCContextSave, tpm2.TPMCCVerifySignature, tpm2.TPMCCReadPublic,
+				tpm2.TPMCCMakeCredential, tpm2.TPMCCRSAEncrypt, tpm2.TPMCCECDHKeyGen,
+				mlkem768.CCEncapsulate, digestcmd.CCVerifyDigestSignature:
 				return nil
 			case tpm2.TPMCCDuplicate:
 				if i == 1 {
 					return nil
 				}
-			case tpm2.TPMCCSign:
+			case tpm2.TPMCCSign, digestcmd.CCSignDigest:
 				return wire.Errorf(tpm2.TPMRCAuthUnavailable, "tpmsim: public-only key")
 			case tpm2.TPMCCPolicySigned:
 				if i == 0 {

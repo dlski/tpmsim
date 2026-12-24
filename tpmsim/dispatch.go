@@ -27,7 +27,7 @@ func (s *TPM) dispatchFrame(cmd []byte) []byte {
 	tag := tpm2.TPMST(binary.BigEndian.Uint16(cmd[0:2]))
 	size := binary.BigEndian.Uint32(cmd[2:6])
 	cc := tpm2.TPMCC(binary.BigEndian.Uint32(cmd[6:10]))
-	if size != uint32(len(cmd)) || size < 10 || size > maxCommandSize {
+	if size != uint32(len(cmd)) || size < 10 || len(cmd) > s.profile.frames.command {
 		return errResponse(tpm2.TPMRCCommandSize)
 	}
 	if tag != tpm2.TPMSTNoSessions && tag != tpm2.TPMSTSessions {
@@ -143,6 +143,10 @@ func (s *TPM) handle(c *cmdCtx) []byte {
 	}
 	if c.p.Err() != nil {
 		return errResponse(rcOf(c.p.Err()))
+	}
+
+	if err := s.checkResponseSize(c, len(handles)+len(params)); err != nil {
+		return errResponse(rcOf(err))
 	}
 
 	// Enrollment draws nonces after the action. A failed draw can return a

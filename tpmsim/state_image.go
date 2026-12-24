@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	stateimage "github.com/dlski/tpmsim/tpmsim/internal/image"
-
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -25,6 +24,10 @@ const authorityImageVersion = 4
 // A v5 reader restores persistent command audit configuration. Older images
 // start with the same audit configuration as a newly manufactured device.
 const commandAuditImageVersion = 5
+
+// Version 6 uses wider hierarchy seeds and proofs even if no H-27 was provisioned.
+const mlkemImageVersion = 6
+const familyImageVersion = 7
 
 type image struct {
 	Hierarchy  hierarchyState
@@ -50,6 +53,8 @@ type image struct {
 	EKs        []ekImage
 
 	CommandAudit *commandAuditState
+
+	MLParameters uint32 // v7 records the enabled parameter sets even with no persistent keys
 }
 
 type nvImage struct {
@@ -88,6 +93,25 @@ func (img *image) legacyNVOrigin(n nvImage, p *tpm2.TPMSNVPublic) nvOrigin {
 }
 
 func (s *TPM) loadImage(img *image) error {
+	required := img.MLParameters
+	if img.Version < familyImageVersion {
+		if required != 0 {
+			return fmt.Errorf("%w: unexpected parameter sets", ErrState)
+		}
+		if img.Version == mlkemImageVersion {
+			required = mlkem768Bit
+		}
+	} else if required&mldsa65Bit == 0 {
+		return fmt.Errorf("%w: missing ML-DSA parameter set", ErrState)
+	}
+	if required != s.profile.families.parameterSets() {
+		return fmt.Errorf("%w: key family mismatch", ErrState)
+	}
+	if img.Version >= mlkemImageVersion {
+		if err := img.validateMLProfile(s.profile.seedSize); err != nil {
+			return err
+		}
+	}
 	if err := s.restorePersistent(img); err != nil {
 		return err
 	}
@@ -133,7 +157,7 @@ func (s *TPM) loadImage(img *image) error {
 		if err != nil {
 			return fmt.Errorf("%w: NV public area: %v", ErrState, err)
 		}
-		if uint32(p.NVIndex) != n.Index || len(n.Data) != int(p.DataSize) || nvSpecialDefinitionValid(p) != nil || (p.Attributes.NT != tpm2.TPMNTOrdinary && img.Version < persistentImageVersion) {
+		if int(p.DataSize) > s.profile.nvIndexMax || uint32(p.NVIndex) != n.Index || len(n.Data) != int(p.DataSize) || nvSpecialDefinitionValid(p) != nil || (p.Attributes.NT != tpm2.TPMNTOrdinary && img.Version < persistentImageVersion) {
 			return fmt.Errorf("%w: inconsistent NV index %#x", ErrState, n.Index)
 		}
 		if p.Attributes.NT == tpm2.TPMNTCounter && n.Written && binary.BigEndian.Uint64(n.Data) > img.CounterMax {
@@ -183,6 +207,12 @@ func (s *TPM) loadImage(img *image) error {
 
 	s.device.eks = map[EKAlg]*ekInfo{}
 	for _, e := range img.EKs {
+		if EKAlg(e.Alg) == EKMLKEM768 {
+			if err := s.restoreKEMEndorsement(e); err != nil {
+				return err
+			}
+			continue
+		}
 		priv, err := x509.ParsePKCS8PrivateKey(e.PrivKey)
 		if err != nil {
 			return fmt.Errorf("%w: EK key: %v", ErrState, err)
@@ -263,9 +293,13 @@ func (s *TPM) encodeImage() ([]byte, error) {
 		img.Allocation = s.device.allocation
 		img.DAConfig = s.device.daConfig
 	}
-	if !s.device.commandAudit.isDefault() {
+	if s.profile.minImageVersion >= commandAuditImageVersion || !s.device.commandAudit.isDefault() {
 		img.Version = commandAuditImageVersion
 		img.CommandAudit = &s.device.commandAudit
+	}
+	img.Version = max(img.Version, s.profile.minImageVersion)
+	if img.Version >= familyImageVersion {
+		img.MLParameters = s.profile.families.parameterSets()
 	}
 	keyDER, err := x509.MarshalPKCS8PrivateKey(s.device.ekCA.Key)
 	if err != nil {
@@ -281,9 +315,12 @@ func (s *TPM) encodeImage() ([]byte, error) {
 		if e == nil {
 			continue
 		}
-		pk, err := x509.MarshalPKCS8PrivateKey(e.Priv)
-		if err != nil {
-			return nil, fmt.Errorf("tpmsim: marshalling EK key: %w", err)
+		var pk []byte
+		if alg != EKMLKEM768 {
+			pk, err = x509.MarshalPKCS8PrivateKey(e.Priv)
+			if err != nil {
+				return nil, fmt.Errorf("tpmsim: marshalling EK key: %w", err)
+			}
 		}
 		img.EKs = append(img.EKs, ekImage{
 			Alg: int(e.Alg), Index: uint32(e.Index), Area: e.Area, Cert: e.Cert, PrivKey: pk,
@@ -307,8 +344,28 @@ func decodeImage(b []byte) (*image, error) {
 	if err := stateimage.Decode(b, &img); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrState, err)
 	}
-	if img.Version < stateVersion || img.Version > commandAuditImageVersion {
+	if img.Version < stateVersion || img.Version > familyImageVersion {
 		return nil, fmt.Errorf("%w: version %d", ErrState, img.Version)
 	}
 	return &img, nil
+}
+
+func (img *image) validateMLProfile(seedSize int) error {
+	if err := validateIdentity(img.Vendor, img.EKAlgs); err != nil || len(img.EKAlgs) == 0 || len(img.EKAlgs) != len(img.EKs) {
+		return fmt.Errorf("%w: invalid endorsement inventory", ErrState)
+	}
+	for i, alg := range img.EKAlgs {
+		if img.EKs[i].Alg != int(alg) || img.EKs[i].Index != uint32(alg.nvIndex()) {
+			return fmt.Errorf("%w: inconsistent endorsement record", ErrState)
+		}
+	}
+	for _, secret := range [][]byte{
+		img.Seeds.Owner, img.Seeds.Endorsement, img.Seeds.Platform,
+		img.Proofs.Owner, img.Proofs.Endorsement, img.Proofs.Platform,
+	} {
+		if len(secret) != seedSize {
+			return fmt.Errorf("%w: invalid hierarchy material", ErrState)
+		}
+	}
+	return nil
 }

@@ -46,7 +46,7 @@ func cmdEvictControl(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	}
 
 	if obj.Hierarchy == tpm2.TPMRHNull || obj.clearOnStart || obj.Public.ObjectAttributes.STClear ||
-		(obj.Priv == nil && obj.sealed == nil) {
+		(obj.Priv == nil && obj.kem == nil && obj.sealed == nil) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 2)
 	}
 	platform := auth == tpm2.TPMRHPlatform

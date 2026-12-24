@@ -7,8 +7,6 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-const maxCommandSize = 4096
-
 // rcBadTag is TPM_RC_BAD_TAG.
 const rcBadTag tpm2.TPMRC = 0x01E
 

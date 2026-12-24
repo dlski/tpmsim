@@ -72,7 +72,7 @@ func projectEvent(r inspect.Record) auditEvent {
 		} else {
 			ev.Result = rcLabel(r.RC)
 			ev.Failed = true
-			ev.Reason = refusalReason(r.RC, len(r.Effects) != 0)
+			ev.Reason = refusalReason(r.Command, r.RC, len(r.Effects) != 0)
 		}
 	}
 	if r.HostTiming && r.HostStartNS >= 0 && r.HostDurationNS >= 0 {
@@ -251,12 +251,27 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 		{"Platform commands", yesNo(p.PlatformCommands, "On", "Off")},
 		{"NV_Read offset past end", yesNo(p.NVReadOffsetRangeError, "TPM_RC_NV_RANGE", "TPM_RC_VALUE")},
 	}}
+	if p.DigestCommands {
+		profile.Facts = append(profile.Facts, [2]string{"Digest commands", "On"})
+	}
+	if p.MLDSA {
+		profile.Facts = append(profile.Facts, [2]string{"ML-DSA-65", "On"})
+	}
+	if p.MLKEM {
+		profile.Facts = append(profile.Facts, [2]string{"ML-KEM-768", "On"})
+	}
 	limits := deviceGroup{Title: "Limits", Facts: [][2]string{
 		{"Objects", strconv.Itoa(lim.MaxObjects)},
 		{"Sessions", strconv.Itoa(lim.MaxSessions)},
 		{"Command size", fmt.Sprintf("%d bytes", lim.MaxCommandSize)},
 		{"PCRs per bank", strconv.Itoa(lim.PCRCount)},
 	}}
+	if lim.MaxResponseSize > 0 {
+		limits.Facts = append(limits.Facts, [2]string{"Response size", fmt.Sprintf("%d bytes", lim.MaxResponseSize)})
+	}
+	if lim.MaxContextSize > 0 {
+		limits.Facts = append(limits.Facts, [2]string{"Context size", fmt.Sprintf("%d bytes", lim.MaxContextSize)})
+	}
 	identity := deviceGroup{Title: "Identity"}
 	if vendor.Manufacturer != "" {
 		identity.Facts = append(identity.Facts, [2]string{"Manufacturer", vendor.Manufacturer})
@@ -335,6 +350,9 @@ func projObjectItem(o inspect.Object, persistent bool) auditItem {
 		}
 	} else {
 		add("Type", objectTypeLabel(o.Public.Type))
+		if o.Public.PublicKeyBytes > 0 {
+			add("Public key", fmt.Sprintf("%d bytes", o.Public.PublicKeyBytes))
+		}
 		add("Name algorithm", algLabel(o.Public.NameAlg))
 		add("Scheme", schemeLabel(o.Public.Scheme, o.Public.SchemeHash))
 		attributes = objectAttributes(o.Public.Attributes, o.Public.Type)

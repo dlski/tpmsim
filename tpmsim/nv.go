@@ -24,7 +24,7 @@ func cmdNVDefineSpace(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if pub.DataSize > maxNVIndexSize {
+	if int(pub.DataSize) > s.profile.nvIndexMax {
 		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 2)
 	}
 	if err := c.endParameters(); err != nil {
@@ -205,7 +205,7 @@ func (s *TPM) writeNV(n *nvArea, offset int, data []byte) {
 	s.obs.traceNVWritten(n.Index, offset, len(data))
 }
 
-// maxNVIndexSize is TPM_PT_NV_INDEX_MAX. maxNVBuffer is the default
+// maxNVIndexSize is the classical TPM_PT_NV_INDEX_MAX. maxNVBuffer is the default
 // TPM_PT_NV_BUFFER_MAX and the largest profile NVBufferMax accepted.
 const (
 	maxNVIndexSize = 2048
@@ -314,7 +314,7 @@ func (c *cmdCtx) nvPermission(slot int, n *nvArea, dir nvDirection) error {
 
 // nvAccess checks platform locks before permission. A lock refusal takes
 // precedence even for an unauthorized access direction.
-func (c *cmdCtx) nvAccess(profile Profile, slot int, n *nvArea, dir nvDirection) error {
+func (c *cmdCtx) nvAccess(profile deviceProfile, slot int, n *nvArea, dir nvDirection) error {
 	if profile.platform {
 		if dir == nvRead && n.readLocked() {
 			return wire.Errorf(tpm2.TPMRCNVLocked, "tpmsim: NV index 0x%x is read locked", uint32(n.Index))

@@ -2,8 +2,28 @@ package tpmsim
 
 import (
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
+
+// A storage parent needs a loaded private decryption key (Part 3 §§12.1–12.2).
+func (o *object) storageParent() bool {
+	if o.Public == nil || o.external {
+		return false
+	}
+	a := o.Public.ObjectAttributes
+	if !a.Restricted || !a.Decrypt || a.SignEncrypt {
+		return false
+	}
+	switch o.Public.Type {
+	case tpm2.TPMAlgRSA, tpm2.TPMAlgECC:
+		return o.Priv != nil
+
+	case mlkem768.Algorithm:
+		return o.kem != nil
+	}
+	return false
+}
 
 // asymScheme returns a key template's scheme, its hash and its symmetric
 // algorithm.

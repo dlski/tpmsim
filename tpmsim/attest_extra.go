@@ -3,9 +3,10 @@ package tpmsim
 import (
 	"bytes"
 
-	"github.com/dlski/tpmsim/tpmsim/internal/wire"
-
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -34,14 +35,17 @@ func attestExtraRead2B(r *wire.Reader, limit, param int) ([]byte, error) {
 
 // Parse HMAC and ECDAA even for a NULL signer. A NULL signer can ignore a
 // well-formed scheme. A real signer must support it.
-func attestExtraParseScheme(r *wire.Reader, param int) (tpm2.TPMTSigScheme, error) {
+func attestExtraParseScheme(r *wire.Reader, param int, families keyFamilies) (tpm2.TPMTSigScheme, error) {
 	if r.Remaining() < 2 {
 		return tpm2.TPMTSigScheme{}, wire.ParamError(tpm2.TPMRCInsufficient, param)
 	}
 	alg := tpm2.TPMAlgID(r.U16())
+	if alg == mldsa65.Algorithm && !families.mldsa {
+		return tpm2.TPMTSigScheme{}, wire.ParamError(tpm2.TPMRCScheme, param)
+	}
 	switch alg {
-	case tpm2.TPMAlgNull:
-		return tpm2.TPMTSigScheme{Scheme: tpm2.TPMAlgNull}, nil
+	case tpm2.TPMAlgNull, mldsa65.Algorithm:
+		return tpm2.TPMTSigScheme{Scheme: alg}, nil
 	case tpm2.TPMAlgRSASSA, tpm2.TPMAlgRSAPSS, tpm2.TPMAlgECDSA:
 		if r.Remaining() < 2 {
 			return tpm2.TPMTSigScheme{}, wire.ParamError(tpm2.TPMRCInsufficient, param)
@@ -133,19 +137,19 @@ func attestExtraSigner(s *TPM, h tpm2.TPMHandle, param int) (*object, error) {
 // attestExtraResolveScheme resolves a signer's scheme at its parameter index.
 // A NULL signer forces TPM_ALG_NULL regardless of the requested scheme. A
 // real signer must resolve to a hash this TPM implements.
-func attestExtraResolveScheme(signer *object, in tpm2.TPMTSigScheme, param int) (signScheme, error) {
+func attestExtraResolveScheme(signer *object, in tpm2.TPMTSigScheme, param int) (attestationScheme, error) {
 	if signer == nil {
-		return signScheme{alg: tpm2.TPMAlgNull, hash: tpm2.TPMAlgNull}, nil
+		return attestationScheme{signature: signScheme{alg: tpm2.TPMAlgNull}}, nil
 	}
 	sc, err := attestScheme(signer.Public, in)
 	if err != nil {
 		if re, ok := err.(*wire.Error); ok && re.Code == wire.Format1(tpm2.TPMRCScheme, 1, 2) {
-			return signScheme{}, wire.ParamError(tpm2.TPMRCScheme, param)
+			return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, param)
 		}
-		return signScheme{}, err
+		return attestationScheme{}, err
 	}
-	if _, ok := tpmalg.LookupHash(sc.hash); !ok {
-		return signScheme{}, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported attestation hash algorithm")
+	if _, ok := tpmalg.LookupHash(sc.dataHash); !ok {
+		return attestationScheme{}, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported attestation hash algorithm")
 	}
 	return sc, nil
 }
@@ -164,18 +168,6 @@ func (s *TPM) attestExtraCommon(w *wire.Writer, typ tpm2.TPMST, signer *object, 
 	w.TPM2B(extraData)
 	s.writeClockInfo(w)
 	w.U64(s.cfg.vendor.FirmwareVersion)
-}
-
-// attestExtraSign wraps the marshalled attestation and signs it with the
-// shared attestation signer. A NULL signer emits TPM_ALG_NULL with no details.
-func (s *TPM) attestExtraSign(signer *object, sc signScheme, attest []byte) ([]byte, error) {
-	if signer != nil {
-		return s.signAttestation(signer, sc, attest)
-	}
-	var out wire.Writer
-	out.TPM2B(attest)
-	wSignature(&out, tpm2.TPMAlgNull, tpm2.TPMAlgNull, nil)
-	return out.Bytes(), nil
 }
 
 // cmdCertifyCreation implements TPM2_CertifyCreation (Part 3 §18.3).
@@ -198,7 +190,7 @@ func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	inScheme, err := attestExtraParseScheme(c.p, 3)
+	inScheme, err := attestExtraParseScheme(c.p, 3, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,7 +212,7 @@ func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	s.attestExtraCommon(&w, tpm2.TPMSTAttestCreation, signer, qualifying)
 	w.TPM2B(certified.Name)
 	w.TPM2B(creationHash)
-	out, err := s.attestExtraSign(signer, sc, w.Bytes())
+	out, err := s.signAttestation(signer, sc, w.Bytes())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -241,7 +233,7 @@ func cmdGetTime(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	inScheme, err := attestExtraParseScheme(c.p, 2)
+	inScheme, err := attestExtraParseScheme(c.p, 2, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -257,7 +249,7 @@ func cmdGetTime(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	w.U64(s.life.elapsedMS)
 	s.writeClockInfo(&w)
 	w.U64(s.cfg.vendor.FirmwareVersion)
-	out, err := s.attestExtraSign(signer, sc, w.Bytes())
+	out, err := s.signAttestation(signer, sc, w.Bytes())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -282,9 +274,8 @@ func cmdMakeCredential(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	if (key.Public.Type != tpm2.TPMAlgRSA && key.Public.Type != tpm2.TPMAlgECC) ||
-		!key.Public.ObjectAttributes.Decrypt || !key.Public.ObjectAttributes.Restricted {
-		return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
+	if err := checkDecryptKey(key, 1); err != nil {
+		return nil, nil, err
 	}
 	nameSize := tpmalg.DigestSize(key.Public.NameAlg)
 	if nameSize == 0 {
@@ -293,15 +284,28 @@ func cmdMakeCredential(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if len(credential) > nameSize {
 		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 1)
 	}
-	if err := checkLowRangeEK(key.Public); err != nil {
-		return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
+	var idObject, encSecret []byte
+	if key.Public.Type == mlkem768.Algorithm {
+		p, e := key.kemPublic()
+		if e != nil {
+			return nil, nil, e
+		}
+		k, e := p.LabeledKey()
+		if e != nil {
+			return nil, nil, wire.HandleError(tpm2.TPMRCKey, 1)
+		}
+		idObject, encSecret, err = tpm2.CreateCredential(s.cfg.rand, k, objectName, credential)
+	} else {
+		if err := checkLowRangeEK(key.Public); err != nil {
+			return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
+		}
+		idObject, encSecret, err = MakeCredential(
+			key.Public,
+			tpm2.TPM2BName{Buffer: objectName},
+			credential,
+			s.cfg.rand,
+		)
 	}
-	idObject, encSecret, err := MakeCredential(
-		key.Public,
-		tpm2.TPM2BName{Buffer: objectName},
-		credential,
-		s.cfg.rand,
-	)
 	if err != nil {
 		return nil, nil, wire.Errorf(tpm2.TPMRCFailure, "tpmsim: MakeCredential: %v", err)
 	}

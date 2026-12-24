@@ -295,7 +295,7 @@ func TestDeviceFactGroups(t *testing.T) {
 	s.Startup.EndorsementEnabled = false
 	s.Startup.PlatformEnabled = true
 	s.Startup.PlatformNVEnabled = false
-	s.Instance.Profile = inspect.Profile{NVBufferMax: 768, PlatformCommands: true}
+	s.Instance.Profile = inspect.Profile{NVBufferMax: 768, PlatformCommands: true, MLDSA: true, DigestCommands: true}
 	s.Instance.Limits.MaxCommandSize = 4096
 	for _, disabled := range []bool{false, true} {
 		s.Persistent.ClearDisabled = disabled
@@ -314,7 +314,9 @@ func TestDeviceFactGroups(t *testing.T) {
 			"Hierarchies/Owner": "On", "Hierarchies/Endorsement": "Off",
 			"Hierarchies/Platform": "On", "Hierarchies/Platform NV": "Off",
 			"Hierarchies/Clear command": clear, "Profile/Platform commands": "On",
-			"Profile/NV buffer max": "768 bytes", "Profile/NV_Read offset past end": offset,
+			"Profile/Digest commands": "On",
+			"Profile/ML-DSA-65":       "On",
+			"Profile/NV buffer max":   "768 bytes", "Profile/NV_Read offset past end": offset,
 			"Limits/Command size": "4096 bytes",
 		} {
 			if got[key] != want {
@@ -403,4 +405,15 @@ func TestEKCertificateReplacementSeparatesIdentities(t *testing.T) {
 		requireContains(t, "keys EK identity", keys, "ECC P-256 (L-2)", "RSA-2048 (L-1)")
 		requireNotContains(t, "keys replaced link", keys, `href="/registers#nv-01c0000a"`, `href="/registers#nv-01c00002"`)
 	})
+}
+
+func TestMLDSAProjection(t *testing.T) {
+	item := projObjectItem(inspect.Object{Public: inspect.Public{Type: 0x00a1, Scheme: 0x00a1, NameAlg: 12, PublicKeyBytes: 1952}}, false)
+	facts := map[string]string{}
+	for _, f := range item.Facts {
+		facts[f[0]] = f[1]
+	}
+	if facts["Type"] != "ML-DSA-65" || facts["Scheme"] != "ML-DSA" || facts["Public key"] != "1952 bytes" {
+		t.Fatal(facts)
+	}
 }

@@ -84,6 +84,11 @@ func (r *Reader) Public() (*tpm2.TPMTPublic, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
+	return DecodePublic(b)
+}
+
+// DecodePublic checks a complete TPMT_PUBLIC supplied as parameter 2.
+func DecodePublic(b []byte) (*tpm2.TPMTPublic, error) {
 	p, err := tpm2.Unmarshal[tpm2.TPMTPublic](b)
 	if err != nil {
 		return nil, ParamError(tpm2.TPMRCValue, 2)

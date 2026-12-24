@@ -44,6 +44,9 @@ func (s *TPM) restorePersistent(img *image) error {
 		if h>>24 != 0x81 || s.device.persistent[h] != nil || (h >= persistentPlatformSplit) != (record.Hierarchy == tpm2.TPMRHPlatform) {
 			return fmt.Errorf("%w: invalid or duplicate persistent handle %#x", ErrState, uint32(h))
 		}
+		if !s.profile.families.allowsPublic(record.Public) {
+			return fmt.Errorf("%w: disabled key family", ErrState)
+		}
 		o, err := decodeObject(record)
 		if err != nil {
 			return fmt.Errorf("%w: persistent object %#x: %v", ErrState, uint32(h), err)

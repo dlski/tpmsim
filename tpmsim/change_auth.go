@@ -5,6 +5,8 @@ import (
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -28,6 +30,12 @@ func changeAuthObjectHandle(h tpm2.TPMHandle) bool {
 func changeAuthPublicIdentity(o *object) bool {
 	if o == nil || o.Public == nil || len(o.Name) == 0 {
 		return false
+	}
+	if o.Public.Type == mldsa65.Algorithm {
+		return o.validDSAIdentity()
+	}
+	if o.Public.Type == mlkem768.Algorithm {
+		return o.validKEMIdentity()
 	}
 	name, err := objectName(o.Public)
 	if err != nil || !bytes.Equal(name, o.Name) {
@@ -91,7 +99,12 @@ func cmdObjectChangeAuth(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	}
 
 	var blob []byte
-	if obj.Public.Type == tpm2.TPMAlgKeyedHash {
+	if seed := obj.mlSeed(); seed != nil {
+		blob, err = s.wrapKey(parent, obj.Area, seed, auth, nil)
+		if err != nil {
+			return nil, nil, wire.Errorf(tpm2.TPMRCFailure, "tpmsim: wrapping private seed")
+		}
+	} else if obj.Public.Type == tpm2.TPMAlgKeyedHash {
 		if obj.Priv != nil || len(obj.sealed) == 0 {
 			return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
 		}

@@ -93,12 +93,14 @@ func readRegistry() []row {
 	}
 	// Expect a standalone section comment immediately above each registry
 	// entry.
-	section := regexp.MustCompile("(?m)^\\s*// §([0-9]+\\.[0-9]+)\\s+tpm2\\.TPMCC\\w+:\\s*\\{")
+	section := regexp.MustCompile("(?m)^\\s*// §([0-9]+\\.[0-9]+)\\s+(?:tpm2\\.TPMCC|mlkem768\\.CC|digestcmd\\.CC)\\w+:\\s*\\{")
 	name := regexp.MustCompile(`name:\s*"(TPM2_\w+)"`)
 	run := regexp.MustCompile(`run:\s*(\w+)`)
 	handles := regexp.MustCompile(`handles:\s*(\d+)`)
 	auth := regexp.MustCompile(`auth:\s*\[\]int\{([^}]*)\}`)
 	platform := regexp.MustCompile(`platform:\s*true\b`)
+	mlkem := regexp.MustCompile(`mlkem:\s*true\b`)
+	digestCommands := regexp.MustCompile(`digestCommands:\s*true\b`)
 	var rows []row
 	before, registry, found := strings.Cut(string(src), "var commands =")
 	if !found {
@@ -106,7 +108,8 @@ func readRegistry() []row {
 	}
 	table := strings.SplitN(registry, "\n}", 2)
 	entries := section.FindAllStringSubmatchIndex(table[0], -1)
-	if len(entries) != strings.Count(table[0], "tpm2.TPMCC")-1 {
+	entry := regexp.MustCompile(`(?m)^\s*\w+\.\w+:\s*\{`)
+	if len(entries) != len(entry.FindAllStringIndex(table[0], -1)) {
 		log.Fatal("expected a Part 3 section per command")
 	}
 	for i, pos := range entries {
@@ -124,7 +127,11 @@ func readRegistry() []row {
 			log.Fatalf("%s needs a matching Part 3 §%s comment", handler[1], clause)
 		}
 		profile, count, roles := "Both", "0", "–"
-		if platform.MatchString(body) {
+		if mlkem.MatchString(body) {
+			profile = "ML-KEM"
+		} else if digestCommands.MatchString(body) {
+			profile = "Digest"
+		} else if platform.MatchString(body) {
 			profile = "Platform"
 		}
 		if m := handles.FindStringSubmatch(body); m != nil {
@@ -163,7 +170,7 @@ func checkParity(rows []row, write bool) {
 		}
 		var reference bool
 		switch strings.TrimSpace(c[2]) {
-		case "Microsoft", "Both", "Different":
+		case "Microsoft", "Both", "Different", "wolfTPM":
 			reference = true
 		case "Local":
 		default:

@@ -18,11 +18,14 @@ The repository root coordinates these three modules. Go imports include the modu
 
 ## Try it in a minute
 
-From the repository root, run `make example`. The [example](examples/observe.go) loads a storage key, captures the command and object count together, then flushes the key and captures again.
+From the repository root, run `make example`. The [first example](examples/observe.go) loads a storage key, captures the command and object count together, then flushes the key and captures again.
 
 ```text
 1  TPM2_CreatePrimary    loaded objects = 1
 2  TPM2_FlushContext     loaded objects = 0
+ML-KEM-768   protected round trip verified
+H-27         NV certificate verified and ECC attestation key activated
+ML-DSA-65    H-27 activation and fresh PCR 7 quote verified
 ```
 
 To follow a longer sequence, run the viewer from this checkout.
@@ -75,6 +78,9 @@ The selection has one bit set for PCR 0. The TPM returns its 32-byte value in th
 |---|---|
 | Enrollment and attestation | `tpmsim.Open()` starts the 24-command profile with RSA-2048 and P-256 endorsement keys and synthetic certificates. |
 | Measured boot, protected sessions, persistent objects, typed NV and more | `tpmsim.NewBuilder().Profile(tpmsim.DefaultProfile().WithPlatformCommands()).Open()` exposes 96 commands. |
+| [ML-KEM-768](docs/architecture/mlkem.md) and an H-27 endorsement certificate | `tpmsim.NewBuilder().WithMLKEM().Open()` adds encapsulation and decapsulation to the platform commands. Run the [example](examples/mlkem/main.go) with `go -C tpmsim run ../examples/mlkem/main.go`. |
+| [ML-DSA-65 attestation](docs/architecture/mldsa.md) | `tpmsim.NewBuilder().WithMLDSA().Open()` enables restricted signing keys. Combine with `WithMLKEM()` for the [enrollment example](examples/mldsa/main.go). |
+| [v185 digest signing and verification](docs/architecture/digest.md) | `tpmsim.NewBuilder().WithDigestCommands().Open()` adds two commands for fixed-scheme RSA and ECDSA. The [peer comparisons](docs/conformance/fwtpm.md) cover digest tickets and PQC enrollment. |
 | Reproduce an identity | `WithSeed` and `WithClock` control test inputs. Some signatures, session values and opaque buffers still vary. |
 | Persist a test device | Save `State()` for `WithState`, or select `WithStatePath` and check the error from `Close`. Treat images as secrets. |
 | Observe decisions | Select `Inspect()` or `Trace(64)` on the builder. `Capture(8)` returns a public snapshot and up to eight recent records at one command boundary. |

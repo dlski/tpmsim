@@ -45,6 +45,9 @@ func ekAlgForIndex(h tpm2.TPMHandle) (EKAlg, bool) {
 		return EKRSA2048, true
 	case EKECCP256.nvIndex():
 		return EKECCP256, true
+
+	case EKMLKEM768.nvIndex():
+		return EKMLKEM768, true
 	}
 	return 0, false
 }

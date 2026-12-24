@@ -394,7 +394,7 @@ func TestTraceEffectsHandleReuseSessionsAndLifecycle(t *testing.T) {
 		t.Fatalf("flush effect = %+v, want handle/lifetime of %+v", flushObj, firstAlloc)
 	}
 
-	second := createPrimary(t, tr, tpm2.TPMRHOwner, tmpl)
+	second := createPrimary(t, tr, tpm2.TPMRHOwner, tpm2.ECCSRKTemplate)
 	secondAlloc := traceEffect(t, traceLastRecord(t, tracePage(t, s), tpm2.TPMCCCreatePrimary), inspect.EffectAllocated)
 	if secondAlloc.Handle != firstAlloc.Handle || secondAlloc.Lifetime <= firstAlloc.Lifetime {
 		t.Fatalf("reused handle effect = %+v after %+v", secondAlloc, firstAlloc)
@@ -696,7 +696,7 @@ func TestTraceDetachedAndSanitized(t *testing.T) {
 	}
 	policySecretEndorsement(t, tr, sr.SessionHandle)
 
-	srk := createPrimary(t, tr, tpm2.TPMRHOwner, signTemplate(tpm2.TPMAlgECC))
+	srk := createPrimary(t, tr, tpm2.TPMRHOwner, tpm2.ECCSRKTemplate)
 	named := tpm2.NamedHandle{Handle: srk.ObjectHandle, Name: srk.Name}
 	cr, err := (tpm2.Create{
 		ParentHandle: named,

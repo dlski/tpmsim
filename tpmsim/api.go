@@ -20,7 +20,7 @@ type Options struct {
 	State       []byte           // non-nil: resume this image instead of manufacturing
 	StatePath   string           // non-empty: load from and save to this file; an existing file wins over State
 	EKCA        *CA              // issuer of EK certificates; nil = a generated ECDSA P-256 root
-	EKAlgs      []EKAlg          // EKs to certify at manufacture; empty = {EKRSA2048, EKECCP256}
+	EKAlgs      []EKAlg          // EKs to certify at manufacture; empty selects RSA, ECC and, with WithMLKEM, ML-KEM-768
 	Vendor      Vendor           // zero fields take the defaults listed in Vendor
 	MaxObjects  int              // loaded transient objects before TPM_RC_OBJECT_MEMORY; 0 = 3
 	MaxSessions int              // loaded sessions before TPM_RC_SESSION_MEMORY; 0 = 3
@@ -39,7 +39,8 @@ func WithTraceTiming() Option { return func(o *Options) { o.TraceTiming = true }
 func WithClock(c func() time.Time) Option { return func(o *Options) { o.Clock = c } }
 
 // WithRand supplies entropy. Read can run under the device lock and must
-// not call back into the same TPM.
+// not call back into the same TPM. Pure ML-DSA signatures use the Go
+// cryptographic module’s randomness regardless of WithRand or WithSeed.
 func WithRand(r io.Reader) Option { return func(o *Options) { o.Rand = r } }
 
 // WithSeed selects deterministic test key generation for a nonempty seed.
@@ -59,7 +60,7 @@ func WithStatePath(path string) Option { return func(o *Options) { o.StatePath =
 func WithEKCA(ca *CA) Option { return func(o *Options) { o.EKCA = ca } }
 
 // WithEKAlgs selects the EK certificates to provision at manufacture.
-// An empty slice selects both defaults. Unknown and duplicate entries fail
+// An empty slice selects the profile defaults. Unknown and duplicate entries fail
 // manufacture. Restoring an image retains its original selection.
 func WithEKAlgs(algs []EKAlg) Option { return func(o *Options) { o.EKAlgs = algs } }
 
@@ -73,12 +74,14 @@ func WithMaxObjects(n int) Option { return func(o *Options) { o.MaxObjects = n }
 // WithMaxSessions sets Options.MaxSessions.
 func WithMaxSessions(n int) Option { return func(o *Options) { o.MaxSessions = n } }
 
-// EKAlg names an EK Credential Profile low-range template.
+// EKAlg names an EK Credential Profile template.
 type EKAlg int
 
 const (
 	EKRSA2048 EKAlg = iota // template L-1, NV index 0x01C00002
 	EKECCP256              // template L-2, NV index 0x01C0000A
+
+	EKMLKEM768 // template H-27, NV index 0x01C00062, requires WithMLKEM
 )
 
 // String returns a compact name for alg.
@@ -88,6 +91,8 @@ func (a EKAlg) String() string {
 		return "rsa2048"
 	case EKECCP256:
 		return "eccp256"
+	case EKMLKEM768:
+		return "mlkem768"
 	}
 	return "unknown"
 }
@@ -99,6 +104,8 @@ func (a EKAlg) nvIndex() tpm2.TPMHandle {
 		return 0x01C00002
 	case EKECCP256:
 		return 0x01C0000A
+	case EKMLKEM768:
+		return 0x01C00062
 	}
 	return 0
 }

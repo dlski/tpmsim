@@ -16,13 +16,15 @@ const (
 	SessionTrial  uint16 = 0x03
 )
 
-// EKAlg identifies a manufactured low-range endorsement key. Keep the numeric
+// EKAlg identifies a manufactured endorsement key. Keep the numeric
 // values aligned with the simulator when adding templates.
 type EKAlg uint8
 
 const (
 	EKRSA2048 EKAlg = iota
 	EKECCP256
+
+	EKMLKEM768
 )
 
 // Snapshot is one detached, read-only projection of a TPM. Each top-level
@@ -68,17 +70,23 @@ type Profile struct {
 	PlatformCommands       bool
 	NVBufferMax            int
 	NVReadOffsetRangeError bool
+
+	DigestCommands bool
+	MLKEM          bool
+	MLDSA          bool
 }
 
 // Limits are the effective resource and transfer limits of the instance.
 type Limits struct {
-	NVBufferMax    int
-	NVIndexMax     int
-	MaxObjects     int
-	MaxSessions    int
-	MaxCommandSize int
-	PCRCount       int
-	PCRBanks       []uint16
+	NVBufferMax     int
+	NVIndexMax      int
+	MaxObjects      int
+	MaxSessions     int
+	MaxCommandSize  int
+	MaxResponseSize int
+	MaxContextSize  int
+	PCRCount        int
+	PCRBanks        []uint16
 }
 
 // Algorithm is one enabled TPM algorithm and its raw TPMA_ALGORITHM bits.
@@ -147,6 +155,8 @@ type Public struct {
 	Scheme     uint16
 	SchemeHash uint16
 	Symmetric  uint16
+
+	PublicKeyBytes int // encoded public key length for ML-KEM and ML-DSA
 }
 
 // NV is the metadata of one defined NV index. Raw is the marshalled

@@ -243,10 +243,11 @@ func TestAsymmetricPublicOnlyKeys(t *testing.T) {
 		}),
 		Unique: tpm2.NewTPMUPublicID(tpm2.TPMAlgRSA, &tpm2.TPM2BPublicKeyRSA{Buffer: hostPriv.PublicKey.N.Bytes()}),
 	}
-	rsaObj, err := s.addObject(rsaPub, nil, nil, 0, tpm2.TPMRHOwner)
-	if err != nil {
+	rsaObj := &object{Public: rsaPub, Area: tpm2.Marshal(*rsaPub)}
+	if err := s.prepareObject(rsaObj, nil, 0, tpm2.TPMRHOwner); err != nil {
 		t.Fatalf("add public-only RSA object: %v", err)
 	}
+	s.installTransient(rsaObj.Handle, rsaObj)
 	message := []byte("public-only-rsa-message")
 	enc, err := (tpm2.RSAEncrypt{
 		KeyHandle: rsaObj.Handle,
@@ -295,10 +296,11 @@ func TestAsymmetricPublicOnlyKeys(t *testing.T) {
 			Y: tpm2.TPM2BECCParameter{Buffer: append([]byte(nil), rawPub[33:65]...)},
 		}),
 	}
-	eccObj, err := s.addObject(eccPub, nil, nil, 0, tpm2.TPMRHOwner)
-	if err != nil {
+	eccObj := &object{Public: eccPub, Area: tpm2.Marshal(*eccPub)}
+	if err := s.prepareObject(eccObj, nil, 0, tpm2.TPMRHOwner); err != nil {
 		t.Fatalf("add public-only ECC object: %v", err)
 	}
+	s.installTransient(eccObj.Handle, eccObj)
 	rc, body := asymRawCall(t, s, tpm2.TPMCCECDHKeyGen, []tpm2.TPMHandle{eccObj.Handle}, nil)
 	if rc != 0 {
 		t.Fatalf("public-only ECDH_KeyGen rc=0x%x", uint32(rc))

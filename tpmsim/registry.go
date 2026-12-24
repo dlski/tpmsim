@@ -4,12 +4,13 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	digestcmd "github.com/dlski/tpmsim/tpmsim/digest"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// Part 3 authorization roles. In this command set only the first
-// authorizing position can have a role other than USER.
+// Only the first Part 3 authorization role can differ from USER in this command set.
 type authRole uint8
 
 const (
@@ -22,9 +23,8 @@ const (
 // auth lists handle positions in session order, starting at zero. Sessions
 // after those positions can protect a parameter or audit the command.
 type command struct {
-	name     string
-	run      handler
-	platform bool // available only through Profile.WithPlatformCommands
+	name string
+	run  handler
 
 	// Request and response shape. A session handle in the handle area is
 	// independent of permission to supply a session in the authorization area.
@@ -43,6 +43,10 @@ type command struct {
 	// A policy can name an NV index without being a Part 3 §31 operation.
 	nvCommand bool
 	nvIndex   func(handles []tpm2.TPMHandle, params []byte) tpm2.TPMHandle
+
+	platform       bool
+	mlkem          bool
+	digestCommands bool
 }
 
 func (c command) role(index int) authRole {
@@ -52,7 +56,10 @@ func (c command) role(index int) authRole {
 	return roleUSER
 }
 
-func (c command) enabled(p Profile) bool { return !c.platform || p.platform }
+func (c command) enabled(p deviceProfile) bool {
+	return (!c.platform || p.platform) && (!c.mlkem || p.families.mlkem) &&
+		(!c.digestCommands || p.digestCommands)
+}
 
 func commandName(cc tpm2.TPMCC) string {
 	if c, ok := commands[cc]; ok {
@@ -215,6 +222,18 @@ var commands = map[tpm2.TPMCC]command{
 		name: "TPM2_ECC_Parameters", platform: true,
 		run: cmdECCParameters,
 	},
+	// §14.10
+	mlkem768.CCEncapsulate: {
+		name: "TPM2_Encapsulate", platform: true, mlkem: true,
+		handles: 1, protection: encryptParam,
+		run: cmdEncapsulate,
+	},
+	// §14.11
+	mlkem768.CCDecapsulate: {
+		name: "TPM2_Decapsulate", platform: true, mlkem: true,
+		handles: 1, auth: []int{0}, protection: decryptParam | encryptParam,
+		run: cmdDecapsulate,
+	},
 	// §15.4
 	tpm2.TPMCCHash: {
 		name:       "TPM2_Hash",
@@ -327,12 +346,26 @@ var commands = map[tpm2.TPMCC]command{
 		protection: decryptParam,
 		run:        cmdVerifySignature,
 	},
+	// §20.4
+	digestcmd.CCVerifyDigestSignature: {
+		name: "TPM2_VerifyDigestSignature", platform: true, digestCommands: true,
+		handles:    1,
+		protection: decryptParam,
+		run:        cmdVerifyDigestSignature,
+	},
 	// §20.5
 	tpm2.TPMCCSign: {
 		name:    "TPM2_Sign",
 		handles: 1, auth: []int{0},
 		protection: decryptParam,
 		run:        cmdSign,
+	},
+	// §20.7
+	digestcmd.CCSignDigest: {
+		name: "TPM2_SignDigest", platform: true, digestCommands: true,
+		handles: 1, auth: []int{0},
+		protection: decryptParam,
+		run:        cmdSignDigest,
 	},
 	// §21.2
 	tpm2.TPMCCSetCommandCodeAuditStatus: {

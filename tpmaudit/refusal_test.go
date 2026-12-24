@@ -81,7 +81,7 @@ func TestRefusalReasonGuidanceAndEffects(t *testing.T) {
 		{"unknown effects", 0x92F, true, []string{effect}, []string{"Handle", "NV", "policy"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := refusalReason(tc.rc, tc.changed)
+			got := refusalReason(0, tc.rc, tc.changed)
 			for _, want := range tc.want {
 				if !strings.Contains(got, want) {
 					t.Errorf("reason %q missing %q", got, want)

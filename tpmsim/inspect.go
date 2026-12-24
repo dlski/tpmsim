@@ -7,6 +7,8 @@ import (
 	"sort"
 
 	"github.com/dlski/tpmsim/tpmsim/inspect"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
+	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -69,19 +71,27 @@ func (s *TPM) snapshotLocked() inspect.Snapshot {
 			PlatformCommands:       s.profile.platform,
 			NVBufferMax:            s.profile.nvBufferMax,
 			NVReadOffsetRangeError: s.profile.nvReadOffsetRangeError,
+
+			DigestCommands: s.profile.digestCommands,
+			MLKEM:          s.profile.families.mlkem,
+			MLDSA:          s.profile.families.mldsa,
 		},
 		Limits: inspect.Limits{
-			NVBufferMax:    s.profile.nvBufferMax,
-			NVIndexMax:     maxNVIndexSize,
-			MaxObjects:     s.cfg.maxObjects,
-			MaxSessions:    s.cfg.maxSessions,
-			MaxCommandSize: maxCommandSize,
-			PCRCount:       pcrCount,
+			NVBufferMax:     s.profile.nvBufferMax,
+			NVIndexMax:      s.profile.nvIndexMax,
+			MaxObjects:      s.cfg.maxObjects,
+			MaxSessions:     s.cfg.maxSessions,
+			MaxCommandSize:  s.profile.frames.command,
+			MaxResponseSize: s.profile.frames.response,
+			PCRCount:        pcrCount,
 		},
 		Algorithms: make([]inspect.Algorithm, 0, len(algTable)),
 	}
+	if s.profile.platform {
+		snap.Instance.Limits.MaxContextSize = s.profile.frames.context()
+	}
 	for _, a := range algTable {
-		if s.profile.platform && !platformAlgorithm(a.Alg) {
+		if !s.algorithmEnabled(a.Alg) {
 			continue
 		}
 		snap.Instance.Algorithms = append(snap.Instance.Algorithms, inspect.Algorithm{
@@ -124,15 +134,11 @@ func (s *TPM) snapshotLocked() inspect.Snapshot {
 		if e == nil {
 			continue
 		}
-		var parsed *tpm2.TPMTPublic
-		if p, err := tpm2.Unmarshal[tpm2.TPMTPublic](e.Area); err == nil {
-			parsed = p
-		}
 		snap.Persistent.EKs = append(snap.Persistent.EKs, inspect.EK{
 			Alg:     inspect.EKAlg(alg),
 			NVIndex: uint32(e.Index),
 			Name:    inspectBytes(e.Name),
-			Public:  inspectPublic(e.Area, parsed),
+			Public:  inspectPublic(e.Area, nil),
 		})
 	}
 	for n := range s.device.nv.all() {
@@ -217,15 +223,38 @@ func inspectPublic(raw []byte, pub *tpm2.TPMTPublic) inspect.Public {
 		out.NameAlg = binary.BigEndian.Uint16(raw[2:4])
 		out.Attributes = binary.BigEndian.Uint32(raw[4:8])
 	}
-	if pub != nil {
-		out.Type = uint16(pub.Type)
-		out.NameAlg = uint16(pub.NameAlg)
-		out.AuthPolicy = inspectBytes(pub.AuthPolicy.Buffer)
-		scheme, hash, sym := asymScheme(pub)
-		out.Scheme = uint16(scheme)
-		out.SchemeHash = uint16(hash)
-		out.Symmetric = uint16(sym)
+	if pub == nil || pub.Type == mlkem768.Algorithm || pub.Type == mldsa65.Algorithm {
+		area, err := decodePublic(raw)
+		if err != nil {
+			return out
+		}
+		pub = area.header
+		if area.isDSA() {
+			out.AuthPolicy = inspectBytes(pub.AuthPolicy.Buffer)
+			out.PublicKeyBytes = len(area.dsa.Unique)
+			out.Scheme = uint16(mldsa65.Algorithm)
+			out.Symmetric = uint16(tpm2.TPMAlgNull)
+			return out
+		}
+		if area.isKEM() {
+			p := area.kem
+			out.PublicKeyBytes = len(p.Unique)
+			out.AuthPolicy = inspectBytes(p.AuthPolicy)
+			out.Scheme = uint16(tpm2.TPMAlgNull)
+			out.Symmetric = uint16(tpm2.TPMAlgNull)
+			if p.SymmetricBits != 0 {
+				out.Symmetric = uint16(tpm2.TPMAlgAES)
+			}
+			return out
+		}
 	}
+	out.Type = uint16(pub.Type)
+	out.NameAlg = uint16(pub.NameAlg)
+	out.AuthPolicy = inspectBytes(pub.AuthPolicy.Buffer)
+	scheme, hash, sym := asymScheme(pub)
+	out.Scheme = uint16(scheme)
+	out.SchemeHash = uint16(hash)
+	out.Symmetric = uint16(sym)
 	return out
 }
 

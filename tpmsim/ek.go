@@ -4,13 +4,16 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mlkem"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/dlski/tpmsim/tpmsim/internal/ekcert"
@@ -128,6 +131,9 @@ func primaryLabel(tmpl *tpm2.TPMTPublic, sensitiveData []byte) string {
 // makeEK manufactures the endorsement key for alg and writes its certificate
 // to the standard NV index.
 func (s *TPM) makeEK(alg EKAlg, notBefore, notAfter time.Time) error {
+	if alg == EKMLKEM768 {
+		return s.makeKEMEndorsement(notBefore, notAfter)
+	}
 	tmpl := ekTemplate(alg)
 	label := primaryLabel(&tmpl, nil)
 	priv, err := s.newKeyFromTemplateSeed(&tmpl, label, s.device.seeds.Endorsement)
@@ -208,6 +214,22 @@ func (s *TPM) wrongEKCertCached(alg EKAlg) []byte {
 
 // wrongEKCert builds the substitute certificate FaultWrongEKCert serves for alg.
 func (s *TPM) wrongEKCert(alg EKAlg) []byte {
+	if alg == EKMLKEM768 {
+		k, err := mlkem.GenerateKey768()
+		if err != nil {
+			return nil
+		}
+		serial, err := s.newSerial()
+		if err != nil {
+			return nil
+		}
+		now := s.cfg.clock().Truncate(time.Second)
+		cert, err := s.issueEKCertificate(k.EncapsulationKey(), serial, now.Add(-time.Hour), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC))
+		if err != nil {
+			return nil
+		}
+		return cert
+	}
 	tmpl := ekTemplate(alg)
 	label := "tpmsim/fault/wrong_ek/" + alg.String()
 	priv, err := s.newKeyFromTemplate(&tmpl, label)
@@ -229,11 +251,14 @@ func (s *TPM) wrongEKCert(alg EKAlg) []byte {
 	return cert
 }
 
-// clonePublic round-trips through PKIX so the result shares no mutable key
-// material with the device.
+// clonePublic returns an independent copy of a supported EK public key.
 func clonePublic(k crypto.PublicKey) crypto.PublicKey {
 	if k == nil {
 		return nil
+	}
+	if pk, ok := k.(*mlkem.EncapsulationKey768); ok {
+		clone, _ := mlkem.NewEncapsulationKey768(pk.Bytes())
+		return clone
 	}
 	der, err := x509.MarshalPKIXPublicKey(k)
 	if err != nil {
@@ -254,5 +279,25 @@ func (s *TPM) issueEKCertificate(public crypto.PublicKey, serial *big.Int, start
 	return ekcert.Issue(ca.Cert, ca.Key, ekcert.Leaf{
 		Public: public, Serial: serial, NotBefore: start, NotAfter: end,
 		Manufacturer: vendor.Manufacturer, Model: vendor.Model, FirmwareVersion: vendor.FirmwareVersion,
+
+		Algorithms: ekCredentialAlgorithms(s.cfg.ekAlgs),
 	})
+}
+
+func ekCredentialAlgorithms(algs []EKAlg) []asn1.ObjectIdentifier {
+	if !slices.Contains(algs, EKMLKEM768) {
+		return nil
+	}
+	var algorithms []asn1.ObjectIdentifier
+	for _, alg := range algs {
+		switch alg {
+		case EKRSA2048:
+			algorithms = append(algorithms, asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1})
+		case EKECCP256:
+			algorithms = append(algorithms, asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7})
+		case EKMLKEM768:
+			algorithms = append(algorithms, ekcert.OIDMLKEM768)
+		}
+	}
+	return algorithms
 }

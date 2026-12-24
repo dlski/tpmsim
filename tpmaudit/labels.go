@@ -2,21 +2,23 @@ package tpmaudit
 
 import (
 	"fmt"
-
 	"strconv"
 
 	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
 func formatHandle(h uint32) string { return fmt.Sprintf("0x%08X", h) }
+
 func formatHandleOr(h uint32, empty string) string {
 	if h == 0 {
 		return empty
 	}
 	return formatHandle(h)
 }
+
 func formatIndex(h uint32) string { return fmt.Sprintf("0x%08X", h) }
-func formatRC(rc uint32) string   { return fmt.Sprintf("0x%03X", rc) }
+
+func formatRC(rc uint32) string { return fmt.Sprintf("0x%03X", rc) }
 
 func formatLifetime(n uint64) string {
 	if n == 0 {
@@ -24,12 +26,14 @@ func formatLifetime(n uint64) string {
 	}
 	return "#" + strconv.FormatUint(n, 10)
 }
+
 func formatLifetimeOrEmpty(n uint64) string {
 	if n == 0 {
 		return ""
 	}
 	return formatLifetime(n)
 }
+
 func lifetimeNote(n uint64) string {
 	if n == 0 {
 		return "No per-instance lifetime (permanent handle, password session, or not recorded)."
@@ -43,12 +47,14 @@ func formatHex(b []byte) string {
 	}
 	return fmt.Sprintf("%x", b)
 }
+
 func formatHexOr(b []byte, empty string) string {
 	if len(b) == 0 {
 		return empty
 	}
 	return fmt.Sprintf("%x", b)
 }
+
 func shortHexBytes(b []byte) string {
 	if len(b) == 0 {
 		return ""
@@ -76,6 +82,7 @@ func formatClock(ms uint64) string {
 	}
 	return fmt.Sprintf("%d.%03d s (%d ms)", ms/1000, ms%1000, ms)
 }
+
 func formatMS(ms uint64) string { return fmt.Sprintf("%d ms", ms) }
 
 func yesNo(v bool, yes, no string) string {
@@ -104,6 +111,9 @@ func ekAlgLabel(alg inspect.EKAlg) string {
 		return "RSA-2048 (L-1)"
 	case inspect.EKECCP256:
 		return "ECC P-256 (L-2)"
+
+	case inspect.EKMLKEM768:
+		return "ML-KEM-768 (H-27)"
 	default:
 		return "EK " + strconv.Itoa(int(alg))
 	}
@@ -139,6 +149,9 @@ func nvIndexLabel(n inspect.NV) string {
 		return "EK certificate · RSA-2048 (L-1)"
 	case 0x01C0000A:
 		return "EK certificate · ECC P-256 (L-2)"
+
+	case 0x01C00062:
+		return "EK certificate · ML-KEM-768 (H-27)"
 	default:
 		return "NV index"
 	}
@@ -200,6 +213,9 @@ var algNames = map[uint16]string{
 	0x0042: "CBC",
 	0x0043: "CFB",
 	0x0044: "ECB",
+
+	0x00A0: "ML-KEM",
+	0x00A1: "ML-DSA",
 }
 
 func algLabel(a uint16) string {
@@ -224,6 +240,11 @@ func objectTypeLabel(t uint16) string {
 		return "ECC"
 	case 0x0025:
 		return "Symmetric cipher"
+
+	case 0x00A0:
+		return "ML-KEM-768"
+	case 0x00A1:
+		return "ML-DSA-65"
 	default:
 		return fmt.Sprintf("Type 0x%04X", t)
 	}

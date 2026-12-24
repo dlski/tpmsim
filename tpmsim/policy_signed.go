@@ -87,20 +87,6 @@ func policyAuthCheck(s *TPM, sess *session, nonceTPM, cpHashA []byte, authTimeou
 	return nil
 }
 
-// policySignedAuthError moves a parsing or verification parameter blame onto
-// the auth parameter (parameter 5) of PolicySigned.
-func policySignedAuthError(err error) error {
-	if err == nil {
-		return nil
-	}
-	re, ok := err.(*wire.Error)
-	if !ok || re.Code&0xc0 != 0xc0 {
-		return err
-	}
-	base := re.Code & 0xbf
-	return wire.Errorf(wire.Format1(base, 1, 5), "%s", re.Error())
-}
-
 // Accept a NULL signature for trial sessions. A real policy requires a
 // signature.
 func parsePolicySignedSignature(r *wire.Reader) (parsedExternalSignature, error) {
@@ -117,11 +103,7 @@ func parsePolicySignedSignature(r *wire.Reader) (parsedExternalSignature, error)
 		return parsedExternalSignature{alg: tpm2.TPMAlgNull}, nil
 	}
 	*r = start
-	sig, err := parseExternalSignature(r)
-	if err != nil {
-		return parsedExternalSignature{}, policySignedAuthError(err)
-	}
-	return sig, nil
+	return parseExternalSignature(r, 5)
 }
 
 // authTicket takes raw buffers without TPM2B lengths. Timed tickets bind the
@@ -198,8 +180,8 @@ func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		if authHash == nil {
 			return nil, nil, wire.ParamError(tpm2.TPMRCScheme, 5)
 		}
-		if err := verifySignatureWithPublic(obj.Public, authHash, sig); err != nil {
-			return nil, nil, policySignedAuthError(err)
+		if err := verifySignatureWithPublic(obj.Public, authHash, sig, 5); err != nil {
+			return nil, nil, err
 		}
 	}
 

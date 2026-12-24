@@ -5,17 +5,21 @@ import (
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
 	"github.com/google/go-tpm/tpm2"
 )
 
-func parseSigScheme(r *wire.Reader) (tpm2.TPMTSigScheme, error) {
+func parseSigScheme(r *wire.Reader, families keyFamilies) (tpm2.TPMTSigScheme, error) {
 	alg := tpm2.TPMAlgID(r.U16())
 	if r.Err() != nil {
 		return tpm2.TPMTSigScheme{}, r.Err()
 	}
+	if alg == mldsa65.Algorithm && !families.mldsa {
+		return tpm2.TPMTSigScheme{}, wire.ParamError(tpm2.TPMRCScheme, 2)
+	}
 	switch alg {
-	case tpm2.TPMAlgNull:
-		return tpm2.TPMTSigScheme{Scheme: tpm2.TPMAlgNull}, nil
+	case tpm2.TPMAlgNull, mldsa65.Algorithm:
+		return tpm2.TPMTSigScheme{Scheme: alg}, nil
 	case tpm2.TPMAlgRSASSA, tpm2.TPMAlgRSAPSS, tpm2.TPMAlgECDSA:
 		hash := tpm2.TPMAlgID(r.U16())
 		if r.Err() != nil {
@@ -44,6 +48,8 @@ func isSigningObject(pub *tpm2.TPMTPublic) bool {
 func wSignature(w *wire.Writer, alg, hash tpm2.TPMAlgID, sig []byte) {
 	w.U16(uint16(alg))
 	switch alg {
+	case mldsa65.Algorithm:
+		w.TPM2B(sig)
 	case tpm2.TPMAlgRSASSA, tpm2.TPMAlgRSAPSS:
 		w.U16(uint16(hash))
 		w.TPM2B(sig)
@@ -81,12 +87,26 @@ func (s *TPM) writeClockInfo(w *wire.Writer) {
 	}
 }
 
-func attestScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (signScheme, error) {
+// dataHash covers the selected PCR or NV data inside TPMS_ATTEST.
+// signature describes how to sign the complete marshalled statement.
+type attestationScheme struct {
+	dataHash  tpm2.TPMAlgID
+	signature signScheme
+}
+
+func attestScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (attestationScheme, error) {
+	if pub.Type == mldsa65.Algorithm {
+		if (in.Scheme != tpm2.TPMAlgNull && in.Scheme != mldsa65.Algorithm) || tpmalg.DigestSize(pub.NameAlg) == 0 {
+			return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, 2)
+		}
+		// Library v185 errata §§2.6–2.7 use nameAlg for PCR and NV digests.
+		return attestationScheme{dataHash: pub.NameAlg, signature: signScheme{alg: mldsa65.Algorithm, hash: tpm2.TPMAlgNull}}, nil
+	}
 	sc, ok := selectSignScheme(pub, in)
 	if !ok || sc.hash == tpm2.TPMAlgNull {
-		return signScheme{}, wire.ParamError(tpm2.TPMRCScheme, 2)
+		return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, 2)
 	}
-	return sc, nil
+	return attestationScheme{dataHash: sc.hash, signature: sc}, nil
 }
 
 func (s *TPM) writeQuotePCRs(w *wire.Writer, sel tpm2.TPMLPCRSelection, hash tpm2.TPMAlgID) error {
@@ -103,20 +123,18 @@ func (s *TPM) writeQuotePCRs(w *wire.Writer, sel tpm2.TPMLPCRSelection, hash tpm
 	return nil
 }
 
-// signAttestation hashes the marshalled attestation with the resolved scheme
-// and signs it, returning the TPM2B_ATTEST and signature response.
-func (s *TPM) signAttestation(obj *object, sc signScheme, attest []byte) ([]byte, error) {
-	digest, err := attestDigest(sc.hash, attest)
-	if err != nil {
-		return nil, err
-	}
-	sig, err := signDigest(s.cfg.rand, obj.Priv, sc, digest)
-	if err != nil {
-		return nil, err
+func (s *TPM) signAttestation(obj *object, sc attestationScheme, attest []byte) ([]byte, error) {
+	var sig []byte
+	if obj != nil {
+		var err error
+		sig, err = signMessage(s.cfg.rand, obj.Priv, sc.signature, attest)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var out wire.Writer
 	out.TPM2B(attest)
-	wSignature(&out, sc.alg, sc.hash, sig)
+	wSignature(&out, sc.signature.alg, sc.signature.hash, sig)
 	return out.Bytes(), nil
 }
 
@@ -161,7 +179,7 @@ func cmdSign(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
 	digest := append([]byte(nil), c.p.TPM2B()...)
-	inScheme, err := parseSigScheme(c.p)
+	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -205,7 +223,7 @@ func cmdQuote(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCKey, 1)
 	}
 	qualifying := append([]byte(nil), c.p.TPM2B()...)
-	inScheme, err := parseSigScheme(c.p)
+	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -216,14 +234,13 @@ func cmdQuote(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	// Resolve the scheme once; both the PCR digest and the signature use it.
 	sc, err := attestScheme(obj.Public, inScheme)
 	if err != nil {
 		return nil, nil, err
 	}
 	var w wire.Writer
 	s.wAttest(&w, tpm2.TPMSTAttestQuote, obj, qualifying)
-	if err := s.writeQuotePCRs(&w, sel, sc.hash); err != nil {
+	if err := s.writeQuotePCRs(&w, sel, sc.dataHash); err != nil {
 		return nil, nil, err
 	}
 	out, err := s.signAttestation(obj, sc, w.Bytes())
@@ -247,7 +264,7 @@ func cmdCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCKey, 2)
 	}
 	qualifying := append([]byte(nil), c.p.TPM2B()...)
-	inScheme, err := parseSigScheme(c.p)
+	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -41,9 +41,6 @@ func contextHeader(ctx *tpm2.TPMSContext) []byte {
 	return w.Bytes()
 }
 
-// Allow room for the command header on both save and reload.
-const maxContextSize = maxCommandSize - 10
-
 func (s *TPM) wrapContext(seq uint64, h, hierarchy tpm2.TPMHandle, payload any) ([]byte, error) {
 	if seq == 0 {
 		return nil, wire.Errorf(tpm2.TPMRCTooManyContexts, "tpmsim: context sequence exhausted")
@@ -59,7 +56,7 @@ func (s *TPM) wrapContext(seq uint64, h, hierarchy tpm2.TPMHandle, payload any) 
 	ctx := tpm2.TPMSContext{Sequence: seq, SavedHandle: h, Hierarchy: hierarchy}
 	ctx.ContextBlob.Buffer = aead.Seal(nil, nil, b.Bytes(), contextHeader(&ctx))
 	result := tpm2.Marshal(ctx)
-	if len(result) > maxContextSize {
+	if len(result) > s.profile.frames.context() {
 		return nil, wire.Errorf(tpm2.TPMRCSize, "tpmsim: context too large to restore")
 	}
 	return result, nil

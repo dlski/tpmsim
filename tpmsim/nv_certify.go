@@ -20,7 +20,7 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 3)
 	}
 	qualifying := append([]byte(nil), c.p.TPM2B()...)
-	inScheme, err := parseSigScheme(c.p)
+	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -49,7 +49,7 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	indexName := nvName(n)
 	var w wire.Writer
 	if size == 0 && offset == 0 {
-		digest, err := attestDigest(sc.hash, n.Data)
+		digest, err := attestDigest(sc.dataHash, n.Data)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -66,6 +66,10 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	out, err := s.signAttestation(signer, sc, w.Bytes())
 	if err != nil {
 		return nil, nil, err
+	}
+	// Attribute an oversized data selection to size when the envelope fits.
+	if capacity := s.responseCapacity(c); len(out) > capacity && len(out)-int(size) <= capacity {
+		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 3)
 	}
 	return nil, out, nil
 }

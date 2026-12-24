@@ -10,7 +10,27 @@ import (
 )
 
 func TestFallbackNamesMatchDevice(t *testing.T) {
-	d, err := tpmsim.NewBuilder().Profile(tpmsim.DefaultProfile().WithPlatformCommands()).Trace(1).Open()
+	for _, tc := range []struct {
+		name  string
+		b     *tpmsim.Builder
+		count int
+	}{
+		{"enrollment", tpmsim.NewBuilder(), 24},
+		{"platform", tpmsim.NewBuilder().Profile(tpmsim.DefaultProfile().WithPlatformCommands()), 96},
+		{"kem", tpmsim.NewBuilder().WithMLKEM(), 98},
+		{"dsa", tpmsim.NewBuilder().WithMLDSA(), 96},
+		{"digest", tpmsim.NewBuilder().WithDigestCommands(), 98},
+		{"kem-dsa", tpmsim.NewBuilder().WithMLKEM().WithMLDSA(), 98},
+		{"digest-dsa", tpmsim.NewBuilder().WithDigestCommands().WithMLDSA(), 98},
+		{"digest-kem", tpmsim.NewBuilder().WithDigestCommands().WithMLKEM(), 100},
+		{"all", tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands(), len(commandReferences)},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkFallbackNames(t, tc.b, tc.count) })
+	}
+}
+
+func checkFallbackNames(t *testing.T, b *tpmsim.Builder, count int) {
+	d, err := b.Trace(1).Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +44,7 @@ func TestFallbackNamesMatchDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.MoreData || len(list.CommandAttributes) != len(commandReferences) {
+	if result.MoreData || len(list.CommandAttributes) != count {
 		t.Fatal("viewer command inventory differs from the simulator")
 	}
 	for _, attr := range list.CommandAttributes {

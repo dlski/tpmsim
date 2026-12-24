@@ -3,6 +3,8 @@ package tpmsim
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/sha512"
 	"fmt"
 	"io"
 	"time"
@@ -115,17 +117,19 @@ func (s *TPM) manufacture(supplied *CA) error {
 	return s.start(startManufacture)
 }
 
-// deriveSeed returns a 32-byte hierarchy seed: derived from Options.Seed when
-// it is set, and drawn from Options.Rand otherwise.
 func (s *TPM) deriveSeed(label string) ([]byte, error) {
 	if s.cfg.seed != nil {
+		// Retain the original derivation label for v6 device identities.
+		if s.profile.seedDomain != "" {
+			return hkdf.Key(sha512.New, s.cfg.seed, nil, s.profile.seedDomain+label, s.profile.seedSize)
+		}
 		k, err := keygen.Seed(s.cfg.seed, label)
 		if err != nil {
 			return nil, fmt.Errorf("tpmsim: deriving %s: %w", label, err)
 		}
 		return k, nil
 	}
-	b := make([]byte, 32)
+	b := make([]byte, s.profile.seedSize)
 	if _, err := io.ReadFull(s.cfg.rand, b); err != nil {
 		return nil, fmt.Errorf("tpmsim: drawing %s: %w", label, err)
 	}

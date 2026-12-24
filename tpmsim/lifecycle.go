@@ -75,12 +75,6 @@ func openWithProfile(profile Profile, observe bool, traceCap int, opts ...Option
 	if s.cfg.maxSessions <= 0 {
 		s.cfg.maxSessions = defaultMaxSessions
 	}
-	if len(o.EKAlgs) == 0 {
-		s.cfg.ekAlgs = []EKAlg{EKRSA2048, EKECCP256}
-	} else {
-		s.cfg.ekAlgs = append([]EKAlg(nil), o.EKAlgs...)
-	}
-
 	var img *image
 	switch {
 	case o.StatePath != "":
@@ -106,8 +100,15 @@ func openWithProfile(profile Profile, observe bool, traceCap int, opts ...Option
 	}
 
 	if img == nil {
+		s.cfg.ekAlgs, err = resolved.manufactureEKs(o.EKAlgs)
+		if err != nil {
+			return nil, err
+		}
 		if err := validateIdentity(o.Vendor, s.cfg.ekAlgs); err != nil {
 			return nil, err
+		}
+		if o.Vendor.SpecRevision == 0 {
+			o.Vendor.SpecRevision = resolved.defaultRevision
 		}
 		s.cfg.vendor = normalizeVendor(o.Vendor)
 		if err := s.manufacture(o.EKCA); err != nil {

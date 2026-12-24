@@ -1,6 +1,6 @@
 # How a command changes a simulated chip
 
-[TCG baseline](#tcg) · [Packages](#package-boundaries) · [Protected NV write](#follow-one-protected-nv-write) · [State lifetimes](#why-the-same-handle-can-mean-something-else) · [Host callbacks](#host-callbacks-and-inspection)
+[TCG baseline](#tcg) · [Packages](#package-boundaries) · [Protected NV write](#follow-one-protected-nv-write) · [State lifetimes](#why-the-same-handle-can-mean-something-else) · [Host callbacks](#host-callbacks-and-inspection) · [ML-KEM](mlkem.md) · [ML-DSA](mldsa.md) · [PQC architecture review](pqc-review.md) · [Digest commands](digest.md) · [P5–P8 status](pqc-next.md) · [Original PQC plan](pqc-plan.md)
 
 Start with [the command directory](../tcg/commands.md). Pick a command and keep its Part 3 handle table next to [the Go registry](../../tpmsim/registry.go). Each row selects a handler, its handle count, the positions that require authorization and the profile that exposes it.
 

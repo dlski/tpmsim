@@ -118,7 +118,7 @@ func (s *TPM) restoreContextObject(ctx *tpm2.TPMSContext, dec *gob.Decoder) ([]b
 		return nil, nil, wire.Errorf(tpm2.TPMRCObjectMemory, "tpmsim: no free transient slot")
 	}
 	o, err := loadTransient(ctx, dec)
-	if err != nil {
+	if err != nil || !s.profile.families.allowsPublic(o.Area) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCIntegrity, 1)
 	}
 	s.installTransient(h, o)

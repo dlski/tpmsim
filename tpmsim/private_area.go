@@ -14,7 +14,7 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// Ordinary RSA/ECC child private areas are simulator-local authenticated
+// RSA, ECC and ML-KEM child private areas are simulator-local authenticated
 // envelopes, not TPM2B_PRIVATE wire format. The wrapping key is derived from
 // the hierarchy seed (device identity), and the authenticated context binds the
 // hierarchy handle, the parent Qualified Name (parent Name in the enrollment
@@ -29,7 +29,14 @@ const (
 // privateAreaAEAD returns the AEAD and additional authenticated data for one
 // child private area under parent and pub.
 func (s *TPM) privateAreaAEAD(parent *object, pub *tpm2.TPMTPublic) (cipher.AEAD, []byte, error) {
-	if parent == nil || pub == nil {
+	if pub == nil {
+		return nil, nil, errors.New("tpmsim: missing private-area binding")
+	}
+	return s.areaAEAD(parent, tpm2.Marshal(*pub))
+}
+
+func (s *TPM) areaAEAD(parent *object, pubArea []byte) (cipher.AEAD, []byte, error) {
+	if parent == nil || len(pubArea) == 0 {
 		return nil, nil, errors.New("tpmsim: missing private-area binding")
 	}
 	seed, ok := s.hierarchySeed(parent.Hierarchy)
@@ -44,7 +51,6 @@ func (s *TPM) privateAreaAEAD(parent *object, pub *tpm2.TPMTPublic) (cipher.AEAD
 		return nil, nil, errors.New("tpmsim: parent has no private-area binding")
 	}
 
-	pubArea := tpm2.Marshal(*pub)
 	var context wire.Writer
 	context.Raw([]byte(privateContextDomain))
 	context.U32(uint32(parent.Hierarchy))
@@ -80,7 +86,11 @@ func (s *TPM) encodePrivate(pub *tpm2.TPMTPublic, priv crypto.Signer, auth, data
 	if err != nil {
 		return nil, err
 	}
-	aead, aad, err := s.privateAreaAEAD(parent, pub)
+	return s.wrapKey(parent, tpm2.Marshal(*pub), der, auth, data)
+}
+
+func (s *TPM) wrapKey(parent *object, area, der, auth, data []byte) ([]byte, error) {
+	aead, aad, err := s.areaAEAD(parent, area)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +127,19 @@ func (s *TPM) decodePrivate(blob []byte, pub *tpm2.TPMTPublic, parent *object) (
 }
 
 func (s *TPM) decodeWrappedPrivate(body []byte, pub *tpm2.TPMTPublic, parent *object) (crypto.Signer, []byte, []byte, error) {
-	aead, aad, err := s.privateAreaAEAD(parent, pub)
+	der, auth, data, err := s.unwrapKey(parent, tpm2.Marshal(*pub), body)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	signer, err := privateSigner(der, pub)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return signer, auth, data, nil
+}
+
+func (s *TPM) unwrapKey(parent *object, area, body []byte) ([]byte, []byte, []byte, error) {
+	aead, aad, err := s.areaAEAD(parent, area)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -137,11 +159,7 @@ func (s *TPM) decodeWrappedPrivate(body []byte, pub *tpm2.TPMTPublic, parent *ob
 	if r.Err() != nil || r.Remaining() != 0 {
 		return nil, nil, nil, errors.New("malformed private area payload")
 	}
-	signer, err := privateSigner(der, pub)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return signer, auth, data, nil
+	return der, auth, data, nil
 }
 
 // decodeLegacyPrivate is the original enrollment-profile cleartext codec. It

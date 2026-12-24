@@ -10,6 +10,9 @@ type Profile struct {
 	nvBufferMax            int
 	nvBufferMaxExplicit    bool
 	nvReadOffsetRangeError bool
+
+	families       keyFamilies
+	digestCommands bool
 }
 
 // DefaultProfile returns the enrollment defaults: a 1024-byte NV transfer limit.
@@ -47,26 +50,6 @@ func (p Profile) WithNVReadOffsetRangeError() Profile {
 	return p
 }
 
-// resolve validates p and fills in defaults without changing the caller's
-// profile. A zero-value Profile is the default profile.
-func (p Profile) resolve() (Profile, error) {
-	if !p.nvBufferMaxExplicit {
-		p.nvBufferMax = maxNVBuffer
-		return p, nil
-	}
-	if p.nvBufferMax <= 0 {
-		return Profile{}, fmt.Errorf("tpmsim: profile NVBufferMax must be positive, got %d", p.nvBufferMax)
-	}
-	limit := maxNVBuffer
-	if maxNVIndexSize < limit {
-		limit = maxNVIndexSize
-	}
-	if p.nvBufferMax > limit {
-		return Profile{}, fmt.Errorf("tpmsim: profile NVBufferMax %d exceeds maximum %d", p.nvBufferMax, limit)
-	}
-	return p, nil
-}
-
 // Builder combines one device profile with existing host options. A builder
 // belongs to its caller; each Open freezes the current profile and options into
 // an independent TPM.
@@ -76,6 +59,10 @@ type Builder struct {
 	inspect     bool
 	traceSet    bool
 	traceBuffer int
+
+	// Apply at Open so a later Profile call preserves the opt-in.
+	families       keyFamilies
+	digestCommands bool
 }
 
 // NewBuilder returns a builder configured with the enrollment defaults.
@@ -92,6 +79,29 @@ func (b *Builder) Profile(p Profile) *Builder {
 // With appends host options applied once each, in caller order, on each Open.
 func (b *Builder) With(opts ...Option) *Builder {
 	b.opts = append(b.opts, opts...)
+	return b
+}
+
+// WithMLKEM enables the platform commands and the optional ML-KEM-768
+// commands and keys. The default EK set gains an H-27 certificate.
+// Reopen its images with the same option. Explicit EK selections win.
+func (b *Builder) WithMLKEM() *Builder {
+	b.families.mlkem = true
+	return b
+}
+
+// WithMLDSA enables platform commands and restricted ML-DSA-65 attestation
+// keys. Combine it with WithMLKEM to provision an H-27 endorsement key.
+func (b *Builder) WithMLDSA() *Builder {
+	b.families.mldsa = true
+	return b
+}
+
+// WithDigestCommands enables platform commands and the v185 SignDigest and
+// VerifyDigestSignature pair for fixed-scheme RSA and ECDSA keys. It does
+// not enable external Mu or change the device's key families.
+func (b *Builder) WithDigestCommands() *Builder {
+	b.digestCommands = true
 	return b
 }
 
@@ -115,6 +125,8 @@ func (b *Builder) Trace(n int) *Builder {
 // Open constructs a new TPM from the builder's current profile and options.
 func (b *Builder) Open() (*TPM, error) {
 	profile := b.profile
+	profile.families = b.families
+	profile.digestCommands = b.digestCommands
 	opts := append([]Option(nil), b.opts...)
 	traceCap := 0
 	observe := b.inspect

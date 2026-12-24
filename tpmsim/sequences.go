@@ -1,6 +1,7 @@
 package tpmsim
 
 import (
+	"crypto/sha512"
 	"hash"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
@@ -190,9 +191,17 @@ func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if seq.event {
 		return nil, nil, wire.HandleError(tpm2.TPMRCMode, 1)
 	}
+	safe := seq.ticketSafe
 	if !seq.firstBlock {
-		seq.firstBlock = true
-		seq.ticketSafe = sequenceTicketSafe(buffer)
+		safe = sequenceTicketSafe(buffer)
+	}
+	issueTicket := hierarchy != tpm2.TPMRHNull && seq.outer == nil && safe
+	payload := 2 + seq.state.Size() + 2 + 4 + 2 // result, ticket tag, hierarchy and digest size
+	if issueTicket {
+		payload += sha512.Size
+	}
+	if err := s.checkResponseSize(c, payload); err != nil {
+		return nil, nil, err
 	}
 	seq.state.Write(buffer)
 	digest := seq.state.Sum(nil)
@@ -204,7 +213,7 @@ func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	var w wire.Writer
 	w.TPM2B(digest)
 	w.U16(uint16(tpm2.TPMSTHashCheck))
-	if hierarchy == tpm2.TPMRHNull || seq.outer != nil || !seq.ticketSafe {
+	if !issueTicket {
 		w.U32(uint32(tpm2.TPMRHNull))
 		w.TPM2B(nil)
 	} else {
@@ -241,6 +250,13 @@ func cmdEventSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 
+	payload := 4 // TPML_DIGEST_VALUES.count
+	for _, b := range seq.banks {
+		payload += 2 + b.state.Size()
+	}
+	if err := s.checkResponseSize(c, payload); err != nil {
+		return nil, nil, err
+	}
 	var w wire.Writer
 	w.U32(uint32(len(seq.banks)))
 	digests := make([]tpm2.TPMTHA, 0, len(seq.banks))

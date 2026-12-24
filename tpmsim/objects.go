@@ -24,7 +24,7 @@ func cmdCreatePrimary(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	pub, err := c.p.Public()
+	area, err := s.readPublic(c.p)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -36,36 +36,38 @@ func cmdCreatePrimary(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	if err := schemeChecks(pub, 2); err != nil {
+	if err := schemeChecks(area.header, 2); err != nil {
 		return nil, nil, err
 	}
-	if err := checkAuthSize(auth, pub.NameAlg); err != nil {
+	if err := checkAuthSize(auth, area.header.NameAlg); err != nil {
 		return nil, nil, err
 	}
-	label := primaryLabel(pub, data)
-	priv, err := s.newKeyFromTemplateSeed(pub, label, seed)
-	if err != nil {
-		return nil, nil, wire.Errorf(tpm2.TPMRCValue, "tpmsim: %v", err)
+	var obj *object
+	if area.isDSA() {
+		obj, err = generateDSA(area.dsa, nil, seed, "primary", data)
+	} else if area.isKEM() {
+		obj, err = generateKEM(area.kem, nil, seed, "primary", data)
+	} else {
+		obj, err = s.createClassicalPrimary(area.header, seed, data)
 	}
-	if err := fillUnique(pub, priv); err != nil {
-		return nil, nil, wire.Errorf(tpm2.TPMRCValue, "tpmsim: %v", err)
-	}
-	obj, err := s.addObject(pub, priv, auth, 0, h)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.prepareObject(obj, auth, 0, h); err != nil {
 		return nil, nil, err
 	}
 	hierName := handleName(h)
-	creationData, creationHash := s.creationData(creationPCR, tpm2.TPMAlgNull, hierName, hierName, outsideInfo)
+	creationData, creationHash := s.creationData(area.header.NameAlg, creationPCR, tpm2.TPMAlgNull, hierName, hierName, outsideInfo)
 	var w wire.Writer
 	w.U32(uint32(obj.Handle))
-	w.Public(pub)
+	w.TPM2B(obj.Area)
 	w.TPM2B(creationData)
 	w.TPM2B(creationHash)
 	w.U16(uint16(tpm2.TPMSTCreation))
 	w.U32(uint32(h))
 	w.TPM2B(s.creationTicket(h, obj.Name, creationHash))
 	w.TPM2B(obj.Name)
-	return w.Bytes()[:4], w.Bytes()[4:], nil
+	return s.publishLoadedObject(c, obj, w.Bytes())
 }
 
 // cmdCreate implements TPM2_Create (Part 3 §12.1).
@@ -79,7 +81,7 @@ func cmdCreate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	pub, err := c.p.Public()
+	area, err := s.readPublic(c.p)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,16 +93,19 @@ func cmdCreate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if err := schemeChecks(pub, 2); err != nil {
+	if err := schemeChecks(area.header, 2); err != nil {
 		return nil, nil, err
 	}
 	if c.p.Remaining() != 0 {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing Create parameters")
 	}
-	if err := checkAuthSize(auth, pub.NameAlg); err != nil {
+	if err := checkAuthSize(auth, area.header.NameAlg); err != nil {
 		return nil, nil, err
 	}
-	privBlob, err := s.createChild(c.req.Seq, parent, pub, auth, data)
+	if !parent.storageParent() {
+		return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
+	}
+	child, err := s.prepareChild(c.req.Seq, parent, area, auth, data)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,33 +113,52 @@ func cmdCreate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if s.profile.platform {
 		parentQN = parent.QualifiedName
 	}
-	creationData, creationHash := s.creationData(creationPCR, parent.Public.NameAlg, parent.Name, parentQN, outsideInfo)
-	var childName []byte
-	if s.profile.platform {
-		childName, err = objectName(pub)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	s.obs.traceCreatedObject(pub, parent.Lifetime)
-	// The private area is opaque to callers: it round-trips through Load.
-
+	creationData, creationHash := s.creationData(area.header.NameAlg, creationPCR, parent.Public.NameAlg, parent.Name, parentQN, outsideInfo)
 	var w wire.Writer
-	w.TPM2B(privBlob)
-	w.Public(pub)
+	w.TPM2B(child.private)
+	w.TPM2B(child.area)
 	w.TPM2B(creationData)
 	w.TPM2B(creationHash)
 	w.U16(uint16(tpm2.TPMSTCreation))
 	w.U32(uint32(parent.Hierarchy))
-	w.TPM2B(s.creationTicket(parent.Hierarchy, childName, creationHash))
+	w.TPM2B(s.creationTicket(parent.Hierarchy, child.name, creationHash))
+	if err := s.checkResponseSize(c, len(w.Bytes())); err != nil {
+		return nil, nil, err
+	}
+	if s.profile.platform {
+		s.obs.traceChildName(child.name, parent.Lifetime)
+	} else {
+		s.obs.traceCreatedObject(area.header, parent.Lifetime)
+	}
 	return nil, w.Bytes(), nil
+}
+
+type wrappedChild struct {
+	private, area, name []byte
+}
+
+func (s *TPM) prepareChild(seq uint64, parent *object, area publicArea, auth, data []byte) (wrappedChild, error) {
+	if area.isKEM() || area.isDSA() {
+		child, err := s.createMLChild(seq, parent, area, data)
+		if err != nil {
+			return wrappedChild{}, err
+		}
+		blob, err := s.wrapKey(parent, child.Area, child.mlSeed(), auth, nil)
+		return wrappedChild{private: blob, area: child.Area, name: child.Name}, err
+	}
+	blob, err := s.createChild(seq, parent, area.header, auth, data)
+	if err != nil {
+		return wrappedChild{}, err
+	}
+	out := wrappedChild{private: blob, area: area.bytes()}
+	if s.profile.platform {
+		out.name, err = objectName(area.header)
+	}
+	return out, err
 }
 
 // createChild fills the public unique field and returns a private envelope.
 func (s *TPM) createChild(seq uint64, parent *object, pub *tpm2.TPMTPublic, auth, data []byte) ([]byte, error) {
-	if parent.Public.Type == tpm2.TPMAlgKeyedHash {
-		return nil, wire.HandleError(tpm2.TPMRCType, 1)
-	}
 	if s.profile.platform && pub.Type == tpm2.TPMAlgKeyedHash {
 		if isHMACPublic(pub) {
 			return s.createHMAC(parent, pub, auth, data)
@@ -164,47 +188,38 @@ func cmdLoad(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	privBlob := append([]byte(nil), c.p.TPM2B()...)
-	pub, err := c.p.Public()
+	area, err := s.readPublic(c.p)
 	if err != nil {
 		return nil, nil, err
 	}
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if err := schemeChecks(pub, 2); err != nil {
+	if err := schemeChecks(area.header, 2); err != nil {
 		return nil, nil, err
 	}
 	if c.p.Remaining() != 0 {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing Load parameters")
 	}
-	if parent.Public.Type == tpm2.TPMAlgKeyedHash {
+	if !parent.storageParent() {
 		return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
 	}
-	var priv crypto.Signer
-	var auth, sealed []byte
-	if pub.Type == tpm2.TPMAlgKeyedHash {
-		if !s.profile.platform {
-			return nil, nil, wire.ParamError(tpm2.TPMRCType, 2)
-		}
-		auth, sealed, err = s.loadSealed(parent, pub, privBlob)
-		if err != nil {
-			return nil, nil, err
-		}
+	var obj *object
+	if area.isKEM() || area.isDSA() {
+		obj, err = s.loadMLChild(parent, area, privBlob)
 	} else {
-		priv, auth, _, err = s.decodePrivate(privBlob, pub, parent)
-		if err != nil {
-			return nil, nil, wire.ParamError(tpm2.TPMRCIntegrity, 1)
-		}
+		obj, err = s.loadClassicalChild(parent, area.header, privBlob)
 	}
-	obj, err := s.addObject(pub, priv, auth, c.handles[0], parent.Hierarchy)
 	if err != nil {
 		return nil, nil, err
 	}
-	obj.sealed = sealed
+	if err := s.prepareObject(obj, obj.Auth, c.handles[0], parent.Hierarchy); err != nil {
+		return nil, nil, err
+	}
 	var w wire.Writer
 	w.U32(uint32(obj.Handle))
 	w.TPM2B(obj.Name)
-	return w.Bytes()[:4], w.Bytes()[4:], nil
+	return s.publishLoadedObject(c, obj, w.Bytes())
 }
 
 // cmdFlushContext implements TPM2_FlushContext (Part 3 §28.4).
@@ -240,7 +255,7 @@ func cmdReadPublic(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	var w wire.Writer
-	w.Public(obj.Public)
+	w.TPM2B(obj.Area)
 	w.TPM2B(obj.Name)
 	w.TPM2B(obj.QualifiedName)
 	return nil, w.Bytes(), nil
@@ -311,14 +326,49 @@ func (s *TPM) objectAt(h tpm2.TPMHandle, n int) (*object, error) {
 	return nil, wire.HandleError(tpm2.TPMRCValue, n)
 }
 
-func (s *TPM) addObject(pub *tpm2.TPMTPublic, priv crypto.Signer, auth []byte, parent, hierarchy tpm2.TPMHandle) (*object, error) {
+func (s *TPM) createClassicalPrimary(pub *tpm2.TPMTPublic, seed, data []byte) (*object, error) {
+	priv, err := s.newKeyFromTemplateSeed(pub, primaryLabel(pub, data), seed)
+	if err != nil {
+		return nil, wire.Errorf(tpm2.TPMRCValue, "tpmsim: %v", err)
+	}
+	if err := fillUnique(pub, priv); err != nil {
+		return nil, wire.Errorf(tpm2.TPMRCValue, "tpmsim: %v", err)
+	}
+	return &object{Public: pub, Area: tpm2.Marshal(*pub), Priv: priv}, nil
+}
+
+func (s *TPM) loadClassicalChild(parent *object, pub *tpm2.TPMTPublic, blob []byte) (*object, error) {
+	obj := &object{Public: pub, Area: tpm2.Marshal(*pub)}
+	var err error
+	if pub.Type == tpm2.TPMAlgKeyedHash {
+		if !s.profile.platform {
+			return nil, wire.ParamError(tpm2.TPMRCType, 2)
+		}
+		obj.Auth, obj.sealed, err = s.loadSealed(parent, pub, blob)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		obj.Priv, obj.Auth, _, err = s.decodePrivate(blob, pub, parent)
+		if err != nil {
+			return nil, wire.ParamError(tpm2.TPMRCIntegrity, 1)
+		}
+	}
+	return obj, nil
+}
+
+func (s *TPM) prepareObject(o *object, auth []byte, parent, hierarchy tpm2.TPMHandle) error {
 	handle, ok := s.startup.objects.allocate(s.cfg.maxObjects)
 	if !ok {
-		return nil, wire.Errorf(tpm2.TPMRCObjectMemory, "tpmsim: no transient object slots")
+		return wire.Errorf(tpm2.TPMRCObjectMemory, "tpmsim: no transient object slots")
 	}
-	name, err := objectName(pub)
-	if err != nil {
-		return nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: naming object: %v", err)
+	pub := o.Public
+	var err error
+	if o.Name == nil {
+		o.Name, err = objectName(pub)
+		if err != nil {
+			return wire.Errorf(tpm2.TPMRCHash, "tpmsim: naming object: %v", err)
+		}
 	}
 	parentLifetime := uint64(0)
 	var parentObj *object
@@ -336,25 +386,29 @@ func (s *TPM) addObject(pub *tpm2.TPMTPublic, priv crypto.Signer, auth []byte, p
 		} else if parentObj != nil {
 			parentQN = parentObj.QualifiedName
 		}
-		qn, err = qualifiedName(pub.NameAlg, parentQN, name)
+		qn, err = qualifiedName(pub.NameAlg, parentQN, o.Name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	o := &object{
-		clearOnStart:   pub.ObjectAttributes.STClear || (parentObj != nil && parentObj.clearOnStart),
-		Public:         pub,
-		Area:           tpm2.Marshal(*pub),
-		Name:           name,
-		QualifiedName:  qn,
-		Auth:           auth,
-		Priv:           priv,
-		Parent:         parent,
-		Hierarchy:      hierarchy,
-		ParentLifetime: parentLifetime,
+	o.clearOnStart = pub.ObjectAttributes.STClear || (parentObj != nil && parentObj.clearOnStart)
+	o.QualifiedName = qn
+	o.Auth = auth
+	o.Parent = parent
+	o.Hierarchy = hierarchy
+	o.ParentLifetime = parentLifetime
+	o.Handle = handle
+	return nil
+}
+
+// The response starts with the assigned handle. Publish its lifetime only
+// once the caller can receive the entire result.
+func (s *TPM) publishLoadedObject(c *cmdCtx, obj *object, response []byte) ([]byte, []byte, error) {
+	if err := s.checkResponseSize(c, len(response)); err != nil {
+		return nil, nil, err
 	}
-	s.installTransient(handle, o)
-	return o, nil
+	s.installTransient(obj.Handle, obj)
+	return response[:4], response[4:], nil
 }
 
 // installTransient publishes a fully prepared object in a free slot.
@@ -368,7 +422,7 @@ func (s *TPM) installTransient(handle tpm2.TPMHandle, o *object) {
 
 // creationData uses TPM_ALG_NULL for parentNameAlg when the parent is a
 // hierarchy.
-func (s *TPM) creationData(sel tpm2.TPMLPCRSelection, parentNameAlg tpm2.TPMAlgID, parentName, parentQualifiedName, outsideInfo []byte) ([]byte, []byte) {
+func (s *TPM) creationData(nameAlg tpm2.TPMAlgID, sel tpm2.TPMLPCRSelection, parentNameAlg tpm2.TPMAlgID, parentName, parentQualifiedName, outsideInfo []byte) ([]byte, []byte) {
 	var w wire.Writer
 	w.U32(uint32(len(sel.PCRSelections)))
 	for _, one := range sel.PCRSelections {
@@ -376,12 +430,20 @@ func (s *TPM) creationData(sel tpm2.TPMLPCRSelection, parentNameAlg tpm2.TPMAlgI
 		w.U8(uint8(len(one.PCRSelect)))
 		w.Raw(one.PCRSelect)
 	}
-	w.TPM2B(s.startup.pcr.digestFor(sel, tpm2.TPMAlgSHA256))
+	// Retain the original SHA-256 creation encoding on legacy profiles.
+	if !s.profile.creationUsesNameAlg {
+		nameAlg = tpm2.TPMAlgSHA256
+	}
+	if s.profile.creationUsesNameAlg && len(sel.PCRSelections) == 0 {
+		w.TPM2B(nil)
+	} else {
+		w.TPM2B(s.startup.pcr.digestFor(sel, nameAlg))
+	}
 	w.U8(1) // locality 0
 	w.U16(uint16(parentNameAlg))
 	w.TPM2B(parentName)
 	w.TPM2B(parentQualifiedName)
 	w.TPM2B(outsideInfo)
 	body := w.Bytes()
-	return body, tpmalg.Digest(tpm2.TPMAlgSHA256, body)
+	return body, tpmalg.Digest(nameAlg, body)
 }

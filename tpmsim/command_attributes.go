@@ -10,7 +10,7 @@ import (
 // commandAttributes runs once at Open. Sort by command index before packing
 // flags, since comparing whole TPMA_CC words would put handles before codes.
 // The simulator implements standard library commands only (V=0).
-func commandAttributes(profile Profile) []uint32 {
+func commandAttributes(profile deviceProfile) []uint32 {
 	var codes []int
 	for code, spec := range commands {
 		if spec.enabled(profile) {

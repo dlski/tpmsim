@@ -2,6 +2,8 @@
 
 This optional Go module exercises [tpmsim](../README.md) with the Microsoft software TPM distributed with go-tpm-tools v0.4.11 and optionally swtpm. It requires a working C toolchain. No test opens a physical device. The native dependency stays in this module.
 
+For v185 PQC enrollment and digest ticket comparisons, use the separate [wolfTPM build recipe](../docs/conformance/fwtpm.md) and `make test-fwtpm` from the repository root. The test starts an isolated loopback server and requires `TPMSIM_FWTPM` to point at its executable.
+
 From the `refsim` directory run the following.
 
 ```sh
@@ -11,6 +13,14 @@ GOWORK=off CGO_ENABLED=1 go test -count=1 -v ./...
 The [wire comparisons](diff_test.go) use fresh devices. They compare full deterministic responses, selected stable fields or exact return codes. The [flow tests](flows_test.go) exercise signing, Quote, Certify and credential activation. Each engine has its own seeds and keys. Every enabled engine must complete each positive case and recover the original credential bytes. TestDeviceMakeCredential exercises the actual TPM command separately from the two host generators.
 
 The [platform session tests](command_sessions_test.go) run seven request or response protection cases plus a GetRandom control on every enabled engine. They also check the parameter number on a rejected PCR selection and the session-tag error on ContextSave, ContextLoad and FlushContext. The [command matrix](../docs/conformance/parity.md) maps each tested behavior to its primary case.
+
+## ML-DSA software peer
+
+Set `TPMSIM_OPENSSL` to an OpenSSL 3.5+ executable. Run `CGO_ENABLED=0 go -C refsim test -v -count=1 mldsa_openssl_test.go`. [TestMLDSAOpenSSL](mldsa_openssl_test.go) checks the original quote bytes and a modified statement using the public key from the TPM. It covers signature verification only.
+
+## ML-KEM software peer
+
+Set `TPMSIM_OPENSSL` to an OpenSSL 3.5+ executable. From the repository root, run `CGO_ENABLED=0 go -C refsim test -v -count=1 mlkem_openssl_test.go`. [TestMLKEMOpenSSL](mlkem_openssl_test.go) verifies the H-27 leaf and exchanges secrets in both directions. The Microsoft and swtpm comparisons cover the classical platform command set.
 
 ## Stateful comparisons
 

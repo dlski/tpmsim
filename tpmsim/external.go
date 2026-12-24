@@ -2,9 +2,6 @@ package tpmsim
 
 import (
 	"bytes"
-
-	"github.com/dlski/tpmsim/tpmsim/internal/wire"
-
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/hmac"
@@ -13,7 +10,9 @@ import (
 	"encoding/binary"
 	"math/big"
 
+	digestcmd "github.com/dlski/tpmsim/tpmsim/digest"
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -144,7 +143,7 @@ func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	pub, err := c.p.Public()
+	area, err := s.readPublic(c.p)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,15 +167,15 @@ func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if len(inPrivate) != 0 {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 1)
 	}
-	obj, err := externalObject(pub, hier)
+	obj, err := area.external(hier)
 	if err != nil {
 		return nil, nil, err
 	}
-	s.installTransient(handle, obj)
+	obj.Handle = handle
 	var w wire.Writer
 	w.U32(uint32(obj.Handle))
 	w.TPM2B(obj.Name)
-	return w.Bytes()[:4], w.Bytes()[4:], nil
+	return s.publishLoadedObject(c, obj, w.Bytes())
 }
 
 // externalObject constructs the same public-only resource for LoadExternal
@@ -205,7 +204,7 @@ type parsedExternalSignature struct {
 	r, s   []byte
 }
 
-func parseExternalSignature(r *wire.Reader) (parsedExternalSignature, error) {
+func parseExternalSignature(r *wire.Reader, param int) (parsedExternalSignature, error) {
 	var out parsedExternalSignature
 	alg := tpm2.TPMAlgID(r.U16())
 	if r.Err() != nil {
@@ -218,9 +217,9 @@ func parseExternalSignature(r *wire.Reader) (parsedExternalSignature, error) {
 			return out, r.Err()
 		}
 		if _, ok := tpmalg.LookupHash(hash); !ok {
-			return out, wire.ParamError(tpm2.TPMRCHash, 2)
+			return out, wire.ParamError(tpm2.TPMRCHash, param)
 		}
-		sig, err := readExternalB2Max(r, maxExternalRSABytes, 2)
+		sig, err := readExternalB2Max(r, maxExternalRSABytes, param)
 		if err != nil {
 			return out, err
 		}
@@ -232,13 +231,13 @@ func parseExternalSignature(r *wire.Reader) (parsedExternalSignature, error) {
 			return out, r.Err()
 		}
 		if _, ok := tpmalg.LookupHash(hash); !ok {
-			return out, wire.ParamError(tpm2.TPMRCHash, 2)
+			return out, wire.ParamError(tpm2.TPMRCHash, param)
 		}
-		sigR, err := readExternalB2Max(r, maxECCKeyBytes, 2)
+		sigR, err := readExternalB2Max(r, maxECCKeyBytes, param)
 		if err != nil {
 			return out, err
 		}
-		sigS, err := readExternalB2Max(r, maxECCKeyBytes, 2)
+		sigS, err := readExternalB2Max(r, maxECCKeyBytes, param)
 		if err != nil {
 			return out, err
 		}
@@ -246,32 +245,32 @@ func parseExternalSignature(r *wire.Reader) (parsedExternalSignature, error) {
 		return out, nil
 	default:
 		// TPMI_ALG_SIG_SCHEME does not accept TPM_ALG_NULL in a signature.
-		return out, wire.ParamError(tpm2.TPMRCScheme, 2)
+		return out, wire.ParamError(tpm2.TPMRCScheme, param)
 	}
 }
 
 // verifySignatureWithPublic checks sig over digest with the public area's key.
 // VerifySignature uses the signature's own scheme, not the key's default scheme.
-func verifySignatureWithPublic(pub *tpm2.TPMTPublic, digest []byte, sig parsedExternalSignature) error {
+func verifySignatureWithPublic(pub *tpm2.TPMTPublic, digest []byte, sig parsedExternalSignature, param int) error {
 	switch pub.Type {
 	case tpm2.TPMAlgRSA:
 		if sig.alg != tpm2.TPMAlgRSASSA && sig.alg != tpm2.TPMAlgRSAPSS {
-			return wire.ParamError(tpm2.TPMRCScheme, 2)
+			return wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		p, err := pub.Parameters.RSADetail()
 		if err != nil {
-			return wire.ParamError(tpm2.TPMRCScheme, 2)
+			return wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		u, err := pub.Unique.RSA()
 		if err != nil {
-			return wire.ParamError(tpm2.TPMRCScheme, 2)
+			return wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		h, ok := tpmalg.CryptoHash(sig.hash)
 		if !ok {
-			return wire.ParamError(tpm2.TPMRCHash, 2)
+			return wire.ParamError(tpm2.TPMRCHash, param)
 		}
 		if len(digest) != h.Size() || len(sig.rsaSig) != len(u.Buffer) {
-			return wire.ParamError(tpm2.TPMRCSignature, 2)
+			return wire.ParamError(tpm2.TPMRCSignature, param)
 		}
 		e := int(p.Exponent)
 		if e == 0 {
@@ -288,33 +287,33 @@ func verifySignatureWithPublic(pub *tpm2.TPMTPublic, digest []byte, sig parsedEx
 			})
 		}
 		if err != nil {
-			return wire.ParamError(tpm2.TPMRCSignature, 2)
+			return wire.ParamError(tpm2.TPMRCSignature, param)
 		}
 		return nil
 	case tpm2.TPMAlgECC:
 		if sig.alg != tpm2.TPMAlgECDSA {
-			return wire.ParamError(tpm2.TPMRCScheme, 2)
+			return wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		k, err := tpm2.Pub(*pub)
 		if err != nil {
-			return wire.ParamError(tpm2.TPMRCScheme, 2)
+			return wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		key, ok := k.(*ecdsa.PublicKey)
 		if !ok {
-			return wire.ParamError(tpm2.TPMRCScheme, 2)
+			return wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		r := new(big.Int).SetBytes(sig.r)
 		s := new(big.Int).SetBytes(sig.s)
 		n := key.Curve.Params().N
 		if r.Sign() <= 0 || s.Sign() <= 0 || r.Cmp(n) >= 0 || s.Cmp(n) >= 0 {
-			return wire.ParamError(tpm2.TPMRCSignature, 2)
+			return wire.ParamError(tpm2.TPMRCSignature, param)
 		}
 		if !ecdsa.Verify(key, digest, r, s) {
-			return wire.ParamError(tpm2.TPMRCSignature, 2)
+			return wire.ParamError(tpm2.TPMRCSignature, param)
 		}
 		return nil
 	default:
-		return wire.ParamError(tpm2.TPMRCScheme, 2)
+		return wire.ParamError(tpm2.TPMRCScheme, param)
 	}
 }
 
@@ -328,7 +327,7 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	sig, err := parseExternalSignature(c.p)
+	sig, err := parseExternalSignature(c.p, 2)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -338,7 +337,7 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !obj.Public.ObjectAttributes.SignEncrypt {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	if err := verifySignatureWithPublic(obj.Public, digest, sig); err != nil {
+	if err := verifySignatureWithPublic(obj.Public, digest, sig, 2); err != nil {
 		return nil, nil, err
 	}
 
@@ -347,7 +346,7 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if hier == tpm2.TPMRHNull || obj.Public.NameAlg == tpm2.TPMAlgNull {
 		ticket = nil
 	} else {
-		ticket = s.verifiedTicket(hier, digest, obj.Name)
+		ticket = s.verifiedTicket(tpm2.TPMSTVerified, hier, digest, obj.Name, tpm2.TPMAlgNull)
 	}
 	var w wire.Writer
 	w.U16(uint16(tpm2.TPMSTVerified))
@@ -356,14 +355,56 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	return nil, w.Bytes(), nil
 }
 
-// verifiedTicket binds the digest to the verifying key's Name. Both inputs
-// omit their TPM2B length prefixes.
-func (s *TPM) verifiedTicket(h tpm2.TPMHandle, digest, name []byte) []byte {
+// Part 2 §10.6.5 binds the signature hash after the raw Name only for
+// digest tickets. Legacy verified tickets carry no metadata.
+func (s *TPM) verifiedTicket(tag tpm2.TPMST, h tpm2.TPMHandle, digest, name []byte, hash tpm2.TPMAlgID) []byte {
 	mac := hmac.New(sha512.New, s.hierarchyProof(h))
-	mac.Write([]byte{0x80, 0x22}) // TPM_ST_VERIFIED
+	mac.Write(binary.BigEndian.AppendUint16(nil, uint16(tag)))
 	mac.Write(digest)
 	mac.Write(name)
+	if tag == digestcmd.STDigestVerified {
+		mac.Write(binary.BigEndian.AppendUint16(nil, uint16(hash)))
+	}
 	return mac.Sum(nil)
+}
+
+// TPMT_TK_VERIFIED, Part 2 §10.6.5. Only the digest variant carries a hash.
+type verificationTicket struct {
+	tag       tpm2.TPMST
+	hierarchy tpm2.TPMHandle
+	hash      tpmalg.Hash
+	mac       []byte
+}
+
+func readVerifiedTicket(r *wire.Reader, digestEnabled bool) (verificationTicket, error) {
+	ticket := verificationTicket{tag: tpm2.TPMST(r.U16())}
+	if r.Err() != nil {
+		return ticket, r.Err()
+	}
+	if ticket.tag != tpm2.TPMSTVerified && !(digestEnabled && ticket.tag == digestcmd.STDigestVerified) {
+		return ticket, wire.ParamError(tpm2.TPMRCTag, 4)
+	}
+	ticket.hierarchy = r.Handle()
+	if r.Err() != nil {
+		return ticket, r.Err()
+	}
+	if !isExternalHierarchy(ticket.hierarchy) {
+		return ticket, wire.ParamError(tpm2.TPMRCValue, 4)
+	}
+	if ticket.tag == digestcmd.STDigestVerified {
+		alg := tpm2.TPMAlgID(r.U16())
+		if r.Err() != nil {
+			return ticket, r.Err()
+		}
+		var ok bool
+		ticket.hash, ok = tpmalg.LookupHash(alg)
+		if !ok {
+			return ticket, wire.ParamError(tpm2.TPMRCHash, 4)
+		}
+	}
+	var err error
+	ticket.mac, err = readExternalB2Max(r, maxDigestSize, 4)
+	return ticket, err
 }
 
 // cmdPolicyAuthorize implements TPM2_PolicyAuthorize (Part 3 §23.16).
@@ -387,21 +428,7 @@ func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	tag := tpm2.TPMST(c.p.U16())
-	if c.p.Err() != nil {
-		return nil, nil, c.p.Err()
-	}
-	if tag != tpm2.TPMSTVerified {
-		return nil, nil, wire.ParamError(tpm2.TPMRCTag, 4)
-	}
-	ticketHier := tpm2.TPMHandle(c.p.U32())
-	if c.p.Err() != nil {
-		return nil, nil, c.p.Err()
-	}
-	if !isExternalHierarchy(ticketHier) {
-		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 4)
-	}
-	ticketDigest, err := readExternalB2Max(c.p, maxDigestSize, 4)
+	ticket, err := readVerifiedTicket(c.p, s.profile.digestCommands)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -409,7 +436,7 @@ func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing data after PolicyAuthorize parameters")
 	}
 
-	// The Name of keySign determines both the ticket hash and its validity,
+	// The Name of keySign must contain a supported hash and its digest,
 	// even when the session is a trial session.
 	if len(keySign) < 2 {
 		return nil, nil, wire.ParamError(tpm2.TPMRCHash, 3)
@@ -427,11 +454,16 @@ func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		if !bytes.Equal(ps.Digest, approvedPolicy) {
 			return nil, nil, wire.ParamError(tpm2.TPMRCValue, 1)
 		}
-		// aHash := H_keySign(approvedPolicy || policyRef); the ticket binds
-		// aHash to keySign under the ticket's hierarchy.
+		// Only legacy tickets use the Name algorithm (Part 3 §23.16.2).
+		if ticket.tag == digestcmd.STDigestVerified {
+			h = ticket.hash
+		}
 		authHash := h.Digest(concat(approvedPolicy, policyRef))
-		want := s.verifiedTicket(ticketHier, authHash, keySign)
-		if !bytes.Equal(ticketDigest, want) {
+		want := s.verifiedTicket(ticket.tag, ticket.hierarchy, authHash, keySign, ticket.hash.ID)
+		if ticket.hierarchy == tpm2.TPMRHNull || !hmac.Equal(ticket.mac, want) {
+			if ticket.tag == digestcmd.STDigestVerified {
+				return nil, nil, wire.Errorf(tpm2.TPMRCPolicy, "tpmsim: invalid digest verification ticket")
+			}
 			return nil, nil, wire.ParamError(tpm2.TPMRCValue, 4)
 		}
 	}

@@ -119,10 +119,12 @@ var refusalHints = map[string]string{
 	"TPM_RC_SEQUENCE":         "Check the sequence type and whether it has already completed.",
 }
 
-func refusalReason(rc uint32, changed bool) string {
+func refusalReason(command, rc uint32, changed bool) string {
 	d := decodeRC(rc)
 	reason := refusalHints[d.name]
 	switch {
+	case command == 0x184 && rc == 0x3D5:
+		reason = "Parameter 3 (size). Allow room for the signature and sessions. Reduce the range or set size and offset to zero to certify a digest of the entire index."
 	case d.base >= 0x910 && d.base <= 0x916:
 		reason = fmt.Sprintf("Handle %d is not loaded. Check earlier flushes and resets.", d.base-0x910+1)
 	case d.base >= 0x918 && d.base <= 0x91e:

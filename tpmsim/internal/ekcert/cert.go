@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/mlkem"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -113,6 +114,9 @@ type Leaf struct {
 	FirmwareVersion     uint64
 	Serial              *big.Int
 	NotBefore, NotAfter time.Time
+
+	// EK Credential Profile §3.2.11.2 requires the list on every leaf when a PQC EK is issued.
+	Algorithms []asn1.ObjectIdentifier
 }
 
 // subjectKeyID returns the SHA-1 key identifier of a public key.
@@ -193,6 +197,13 @@ func Issue(issuer *x509.Certificate, signer crypto.Signer, p Leaf) ([]byte, erro
 		{Id: oidBasicConstr, Critical: true, Value: basicConstraints},
 		{Id: oidEKU, Critical: false, Value: eku},
 	}
+	if len(p.Algorithms) > 0 {
+		ext, err := algorithmList(p.Algorithms)
+		if err != nil {
+			return nil, err
+		}
+		exts = append(exts, ext)
+	}
 	caURL, crlURL := URLs(issuer)
 	exts = append(exts,
 		pkix.Extension{Id: oidAIA, Value: aiaDER(caURL)},
@@ -210,6 +221,9 @@ func Issue(issuer *x509.Certificate, signer crypto.Signer, p Leaf) ([]byte, erro
 		ExtraExtensions:    exts,
 		AuthorityKeyId:     aki,
 		SignatureAlgorithm: signatureAlgorithm(signer),
+	}
+	if k, ok := p.Public.(*mlkem.EncapsulationKey768); ok {
+		return issueKEM(issuer, signer, tmpl, k)
 	}
 	der, err := x509.CreateCertificate(nil, tmpl, issuer, p.Public, signer)
 	if err != nil {

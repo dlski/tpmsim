@@ -9,6 +9,20 @@ GOWORK=off go test -run '^Example' .
 
 Start with the [examples](example_test.go) for a PCR read and a command trace. [Open](lifecycle.go) selects the enrollment profile. [Builder](builder.go) adds platform commands, inspection and history. Tests can use [tpmsimtest.New](tpmsimtest/new.go) for automatic cleanup.
 
+## Optional ML-KEM-768
+
+`tpmsim.NewBuilder().WithMLKEM().Open()` enables the platform commands, `TPM2_Encapsulate` and `TPM2_Decapsulate`. Manufacture adds an H-27 endorsement certificate by default. Reopen saved images with the same option. The [mlkem768 package](mlkem768/public.go) provides the templates and wire types for go-tpm. Use `mlkem768.Parse` to read the public area and [the command helpers](mlkem768/commands.go) for the two exchanges. Keep the returned shared secret private.
+
+## Optional ML-DSA-65
+
+`tpmsim.NewBuilder().WithMLDSA().Open()` enables restricted ML-DSA-65 attestation keys. Add `WithMLKEM()` for H-27 activation. [Create a template](mldsa65/public.go) with `mldsa65.Template().TPM2B()`, then use [mldsa65.Quote](mldsa65/attest.go) and `Public.Verify`. Verify the challenge and PCR claims separately. Reopen v7 images with the same family selection. See [the full guide](../docs/architecture/mldsa.md) for scope and examples.
+
+Use `mldsa65.NVCertify` with separate signer and read authorizations. See the [response size and retry examples](../docs/conformance/mldsa-diagnostics.md).
+
+## Optional v185 digest commands
+
+`tpmsim.NewBuilder().WithDigestCommands().Open()` adds SignDigest and VerifyDigestSignature for fixed-scheme RSASSA, RSAPSS and ECDSA. The [digest package](digest/digest.go) sends these commands and submits a verified ticket to PolicyAuthorize. [Walk through one approval](../docs/architecture/digest.md).
+
 ## Follow one command
 
 1. [Transport](transport.go) locks the device. [Dispatch](dispatch.go) validates the frame and looks up the command in the [Part 3 registry](registry.go).

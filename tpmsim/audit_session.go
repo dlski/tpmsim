@@ -201,7 +201,7 @@ func cmdGetSessionAuditDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	inScheme, err := attestExtraParseScheme(c.p, 2)
+	inScheme, err := attestExtraParseScheme(c.p, 2, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -226,7 +226,7 @@ func cmdGetSessionAuditDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		w.U8(0)
 	}
 	w.TPM2B(auditSess.Audit.Digest)
-	out, err := s.attestExtraSign(signer, sc, w.Bytes())
+	out, err := s.signAttestation(signer, sc, w.Bytes())
 	if err != nil {
 		return nil, nil, err
 	}
