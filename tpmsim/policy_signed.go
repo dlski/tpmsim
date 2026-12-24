@@ -15,16 +15,6 @@ import (
 // the ticket HMAC excludes this vendor flag.
 const authTimeoutResetBit = uint64(1) << 63
 
-// policySignedDigest uses the contents of authName and policyRef without their
-// TPM2B length prefixes.
-func policySignedDigest(alg tpm2.TPMAlgID, cc tpm2.TPMCC, state, authName, policyRef []byte) []byte {
-	first := tpmalg.Digest(alg, concat(state, policyCC(cc), authName))
-	if first == nil {
-		return nil
-	}
-	return tpmalg.Digest(alg, concat(first, policyRef))
-}
-
 // policySignedAuthHash uses the signature hash over nonceTPM, expiration,
 // cpHashA and policyRef in wire order, without TPM2B lengths.
 func policySignedAuthHash(alg tpm2.TPMAlgID, nonceTPM, cpHashA, policyRef []byte, expiration int32) []byte {
@@ -185,7 +175,7 @@ func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		}
 	}
 
-	next := policySignedDigest(ps.Hash, tpm2.TPMCCPolicySigned, ps.Digest, obj.Name, policyRef)
+	next := policyUpdateDigest(ps.Hash, tpm2.TPMCCPolicySigned, ps.Digest, obj.Name, policyRef)
 	if next == nil {
 		return nil, nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported session hash algorithm")
 	}
@@ -309,7 +299,7 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if tag == tpm2.TPMSTAuthSecret {
 		cc = tpm2.TPMCCPolicySecret
 	}
-	next := policySignedDigest(ps.Hash, cc, ps.Digest, authName, policyRef)
+	next := policyUpdateDigest(ps.Hash, cc, ps.Digest, authName, policyRef)
 	if next == nil {
 		return nil, nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported session hash algorithm")
 	}

@@ -200,7 +200,7 @@ func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	want := s.creationMAC(ticket.Hierarchy, certified.Name, creationHash)
+	want := s.ticketProof(ticket.Hierarchy).creationMAC(certified.Name, creationHash)
 	if !s.startup.hier.enabled(ticket.Hierarchy) || !hmac.Equal(want, ticket.Digest.Buffer) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCTicket, 4)
 	}

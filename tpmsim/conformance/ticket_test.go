@@ -213,9 +213,8 @@ func TestDigestTicketLifetime(t *testing.T) {
 	}
 }
 
-// Two devices with one seed and entropy source derive the same NULL primary.
-// Their proofs always use fresh randomness, so a genuine NULL ticket is good only on the device that issued it
-// and only until reset (Part 1 §11.5).
+// Hold the primary Name and creation hash constant across devices. A ticket
+// under TPM_RH_NULL must still be bound to the issuer's reset-scoped proof.
 func TestNullHierarchyTicketIssuer(t *testing.T) {
 	open := func() *tpmsim.TPM {
 		return openBasicPlatform(t, tpmsim.WithSeed([]byte("null tickets")), tpmsim.WithRand(newFixedRand()),

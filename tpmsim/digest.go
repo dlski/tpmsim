@@ -76,7 +76,7 @@ func cmdVerifyDigestSignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if hier == tpm2.TPMRHNull || obj.Public.NameAlg == tpm2.TPMAlgNull {
 		hier = tpm2.TPMRHNull
 	} else {
-		mac = s.verificationMAC(wire.STDigestVerified, hier, sum, obj.Name, sc.hash)
+		mac = s.ticketProof(hier).verificationMAC(wire.STDigestVerified, sum, obj.Name, sc.hash)
 	}
 	var w wire.Writer
 	w.U16(uint16(wire.STDigestVerified))

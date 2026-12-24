@@ -24,9 +24,11 @@ func (p *hierarchyProofs) forHierarchy(h tpm2.TPMHandle) []byte {
 	return nil
 }
 
-// ticketProof keys every ticket MAC. The NULL proof is random and lasts until
-// reset, so a NULL ticket can only come from this device in the same epoch.
-func (s *TPM) ticketProof(h tpm2.TPMHandle) []byte {
+type ticketProof []byte
+
+// Creation and authorization tickets under TPM_RH_NULL use a reset-scoped
+// proof. A NULL ticket (empty MAC) carries no authority and needs no proof.
+func (s *TPM) ticketProof(h tpm2.TPMHandle) ticketProof {
 	if h == tpm2.TPMRHNull {
 		return s.startup.nullProof[:]
 	}
@@ -42,7 +44,7 @@ func (s *TPM) writeHashCheck(w *wire.Writer, hier tpm2.TPMHandle, alg tpm2.TPMAl
 	w.U32(uint32(hier))
 	var mac []byte
 	if hier != tpm2.TPMRHNull {
-		mac = s.hashCheckMAC(hier, alg, sum)
+		mac = s.ticketProof(hier).hashCheckMAC(alg, sum)
 	}
 	w.TPM2B(mac)
 }
@@ -53,12 +55,12 @@ func (s *TPM) validHashCheck(hier tpm2.TPMHandle, alg tpm2.TPMAlgID, sum, mac []
 	if hier == tpm2.TPMRHNull || !s.startup.hier.enabled(hier) {
 		return false
 	}
-	return hmac.Equal(mac, s.hashCheckMAC(hier, alg, sum))
+	return hmac.Equal(mac, s.ticketProof(hier).hashCheckMAC(alg, sum))
 }
 
 // hashCheckMAC covers the digest including its TPM2B length prefix.
-func (s *TPM) hashCheckMAC(hier tpm2.TPMHandle, hashAlg tpm2.TPMAlgID, digest []byte) []byte {
-	mac := hmac.New(sha512.New, s.ticketProof(hier))
+func (proof ticketProof) hashCheckMAC(hashAlg tpm2.TPMAlgID, digest []byte) []byte {
+	mac := hmac.New(sha512.New, proof)
 	var hdr [4]byte
 	binary.BigEndian.PutUint16(hdr[0:2], uint16(tpm2.TPMSTHashCheck))
 	binary.BigEndian.PutUint16(hdr[2:4], uint16(hashAlg))
@@ -71,8 +73,8 @@ func (s *TPM) hashCheckMAC(hier tpm2.TPMHandle, hashAlg tpm2.TPMAlgID, digest []
 }
 
 // creationMAC covers the raw Name and creation hash without TPM2B lengths.
-func (s *TPM) creationMAC(hier tpm2.TPMHandle, name, creationHash []byte) []byte {
-	mac := hmac.New(sha512.New, s.ticketProof(hier))
+func (proof ticketProof) creationMAC(name, creationHash []byte) []byte {
+	mac := hmac.New(sha512.New, proof)
 	mac.Write(binary.BigEndian.AppendUint16(nil, uint16(tpm2.TPMSTCreation)))
 	mac.Write(name)
 	mac.Write(creationHash)
@@ -81,8 +83,8 @@ func (s *TPM) creationMAC(hier tpm2.TPMHandle, name, creationHash []byte) []byte
 
 // Part 2 §10.6.5 binds the signature hash after the raw Name only for
 // digest tickets. Legacy verified tickets carry no metadata.
-func (s *TPM) verificationMAC(tag tpm2.TPMST, h tpm2.TPMHandle, digest, name []byte, hash tpm2.TPMAlgID) []byte {
-	mac := hmac.New(sha512.New, s.ticketProof(h))
+func (proof ticketProof) verificationMAC(tag tpm2.TPMST, digest, name []byte, hash tpm2.TPMAlgID) []byte {
+	mac := hmac.New(sha512.New, proof)
 	mac.Write(binary.BigEndian.AppendUint16(nil, uint16(tag)))
 	mac.Write(digest)
 	mac.Write(name)
@@ -145,6 +147,6 @@ func (s *TPM) validVerificationTicket(ticket verificationTicket, nameHash tpmalg
 		h = ticket.hash
 	}
 	digest := h.Digest(concat(approved, ref))
-	want := s.verificationMAC(ticket.tag, ticket.hierarchy, digest, keyName, ticket.hash.ID)
+	want := s.ticketProof(ticket.hierarchy).verificationMAC(ticket.tag, digest, keyName, ticket.hash.ID)
 	return hmac.Equal(ticket.mac, want)
 }

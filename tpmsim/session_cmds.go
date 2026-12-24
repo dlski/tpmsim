@@ -19,6 +19,16 @@ func (c *cmdCtx) policySession(slots *sessionSlots) (*session, error) {
 	return ps, nil
 }
 
+// policyUpdateDigest uses the contents of authName and policyRef without their
+// TPM2B length prefixes.
+func policyUpdateDigest(alg tpm2.TPMAlgID, cc tpm2.TPMCC, state, authName, policyRef []byte) []byte {
+	first := tpmalg.Digest(alg, concat(state, policyCC(cc), authName))
+	if first == nil {
+		return nil
+	}
+	return tpmalg.Digest(alg, concat(first, policyRef))
+}
+
 // cmdPolicySecret implements TPM2_PolicySecret (Part 3 §23.4).
 // Bind the policy to the authorizing Name, optional command hash and expiration.
 func cmdPolicySecret(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
@@ -73,8 +83,7 @@ func cmdPolicySecret(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 			sess.deadlineMS = deadline
 		}
 	}
-	// The policy digest uses the session's own hash algorithm, not a fixed one.
-	sess.Digest = policySignedDigest(sess.Hash, tpm2.TPMCCPolicySecret, sess.Digest, ent.name, policyRef)
+	sess.Digest = policyUpdateDigest(sess.Hash, tpm2.TPMCCPolicySecret, sess.Digest, ent.name, policyRef)
 	s.obs.tracePolicyDigest(sess)
 	var w wire.Writer
 	w.TPM2B(nil)

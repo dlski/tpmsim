@@ -317,7 +317,7 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if hier == tpm2.TPMRHNull || obj.Public.NameAlg == tpm2.TPMAlgNull {
 		ticket = nil
 	} else {
-		ticket = s.verificationMAC(tpm2.TPMSTVerified, hier, digest, obj.Name, tpm2.TPMAlgNull)
+		ticket = s.ticketProof(hier).verificationMAC(tpm2.TPMSTVerified, digest, obj.Name, tpm2.TPMAlgNull)
 	}
 	var w wire.Writer
 	w.U16(uint16(tpm2.TPMSTVerified))
@@ -381,14 +381,9 @@ func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		}
 	}
 
-	// PolicyAuthorize replaces the previous digest instead of extending it:
-	// state = H(H(0 || TPM_CC_PolicyAuthorize || keySign) || policyRef).
+	// PolicyAuthorize starts the two-hash update at zero, even in a trial session.
 	zero := make([]byte, tpmalg.DigestSize(ps.Hash))
-	next := tpmalg.Digest(ps.Hash, concat(zero, policyCC(tpm2.TPMCCPolicyAuthorize), keySign))
-	if next == nil {
-		return nil, nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported session hash algorithm")
-	}
-	next = tpmalg.Digest(ps.Hash, concat(next, policyRef))
+	next := policyUpdateDigest(ps.Hash, tpm2.TPMCCPolicyAuthorize, zero, keySign, policyRef)
 	if next == nil {
 		return nil, nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported session hash algorithm")
 	}

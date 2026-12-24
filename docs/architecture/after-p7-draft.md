@@ -1,15 +1,15 @@
 # After P7 · Tickets, command boundaries and peer compatibility
 
-**Design record · 24 December 2026.** The first pass is in the working tree. The sections below keep the reasoning and the observations made before it, so their tpmsim results describe the earlier behavior.
+**Design record · 24 December 2026.** The table summarizes the implemented decisions after review. The sections that follow preserve the original observations and proposed work. Their tpmsim results describe the earlier behavior.
 
 | Topic | Current state |
 |---|---|
 | Hash input limit and ticket hierarchy | Implemented. [Outcomes and peers](../conformance/README.md#ticket-issuers) |
 | NULL digest ticket | The device emits the short form. The client and PolicyAuthorize read both. [Ticket forms](digest.md#reading-a-ticket) |
-| Ticket ownership | [One file](../../tpmsim/tickets.go) owns the hash-check, creation and verification MACs and the proof lookup. Policy tickets stay with [their commands](../../tpmsim/policy_signed.go) and use the same lookup. The NULL hierarchy has its own proof until reset. |
+| Ticket ownership | [One file](../../tpmsim/tickets.go) owns the hash-check, creation and verification MACs and the proof lookup. Policy tickets stay with [their commands](../../tpmsim/policy_signed.go) and use the same lookup. The NULL hierarchy has its own [reset-scoped proof](../../tpmsim/tickets_test.go). |
 | First partial NV write | Zero fill retained. [Recorded difference](../conformance/README.md#first-partial-nv-write) |
 | ML-DSA NV certification | Size checked before signing. [Diagnostics](../conformance/mldsa-diagnostics.md) |
-| Permanent peer coverage | [Hash limits, ticket issuers and the partial write](../../refsim/hash_limits_test.go) |
+| Permanent peer coverage | [Hash limits, ticket issuers and the partial write](../../refsim/hash_limits_test.go), [trailing parameters](../../refsim/parameter_end_test.go), [signing and attestation bounds](../../refsim/signing_bounds_test.go) |
 
 ## What should be easy to understand?
 
@@ -70,6 +70,6 @@ R0 can establish the baseline independently of the public API choice. Keep behav
 | R3 · Avoid needless signing | Evaluate a size check before signing fixed-width ML-DSA [NV evidence](../../tpmsim/nv_certify.go). Reuse [response capacity](../../tpmsim/response.go) and retain the final serialized-size check. | Prove the oversized request skips signing. Preserve earlier authorization and range errors, exact-fit frames, one-byte-over 0x3D5 and the [digest retry](../conformance/mldsa-diagnostics.md). Avoid a parallel size calculator if it would duplicate encoding rules. |
 | R4 · Review and document | Complete the peer evidence, command links, consumer and audit coverage. Review command order first, then ownership, lifecycle and recovery. | Run the [repository checks](../../CONTRIBUTING.md#checks) and [fwTPM comparison](../conformance/fwtpm.md). Distinguish specification requirements, allowed variation and remaining differences. |
 
-**Compatibility.** [Saved contexts](../../tpmsim/context_blob.go) also use [hierarchy proof lookup](../../tpmsim/session.go). Keep context binding and existing image readers stable. A change to proof lifetime, ticket compatibility across reopen, or durable state deserves its own decision and migration tests. Do not silently change device-local ticket calculations during a file move.
+**Compatibility.** [Saved contexts](../../tpmsim/context_blob.go) also use [hierarchy proof lookup](../../tpmsim/tickets.go). Keep context binding and existing image readers stable. A change to proof lifetime, ticket compatibility across reopen, or durable state deserves its own decision and migration tests. Do not silently change device-local ticket calculations during a file move.
 
 **Stopping point.** If the two flows read clearly, the measured discrepancies are accounted for and the lifecycle tests pass, stop. P6 remains subject to the [provider decision](../conformance/streaming.md). P8, per-write persistence, new compatibility switches and a general plugin system are outside this draft.
