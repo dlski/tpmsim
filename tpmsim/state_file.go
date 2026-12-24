@@ -23,6 +23,13 @@ func (s *TPM) writeStateFile(data []byte) error {
 		os.Remove(tmpName)
 		return fmt.Errorf("tpmsim: chmod state file: %w", err)
 	}
+	// Reach storage before the rename, or a power loss could replace a good
+	// image with an incomplete one.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return fmt.Errorf("tpmsim: syncing state file: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("tpmsim: closing state file: %w", err)
