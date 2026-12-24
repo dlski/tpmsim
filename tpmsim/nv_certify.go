@@ -33,7 +33,7 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.nvAccess(s.profile, 1, n, nvRead); err != nil {
+	if err := c.nvAccess(s.profile, 1, n, nvReadAccess); err != nil {
 		return nil, nil, err
 	}
 	if !n.Written {

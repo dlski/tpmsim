@@ -2,25 +2,13 @@ package tpmsim
 
 import (
 	"bytes"
-
-	"github.com/dlski/tpmsim/tpmsim/internal/policy"
-	"github.com/dlski/tpmsim/tpmsim/internal/wire"
-
 	"encoding/binary"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/policy"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
-
-// policySessionAt resolves a policy or trial session handle that occupies
-// position n in the command handle area.
-func policySessionAt(s *TPM, h tpm2.TPMHandle, n int) (*session, error) {
-	ps := s.startup.sessions.lookup(h)
-	if ps == nil || (ps.Type != tpm2.TPMSEPolicy && ps.Type != tpm2.TPMSETrial) {
-		return nil, wire.HandleError(tpm2.TPMRCHandle, n)
-	}
-	return ps, nil
-}
 
 // policyCompareOperand parses TPM2B_OPERAND, offset and TPM_EO, the parameter
 // layout shared by PolicyNV and PolicyCounterTimer. OperandB may be at most
@@ -63,7 +51,7 @@ func cmdPolicyNV(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	ps, err := policySessionAt(s, c.handles[2], 3)
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,7 +62,7 @@ func cmdPolicyNV(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 
 	// Trial sessions do not read the index or evaluate the condition.
 	if ps.Type == tpm2.TPMSEPolicy {
-		if err := c.nvAccess(s.profile, 0, n, nvRead); err != nil {
+		if err := c.nvAccess(s.profile, 0, n, nvReadAccess); err != nil {
 			return nil, nil, err
 		}
 		if !n.Written {
@@ -144,7 +132,7 @@ func cmdPolicyAuthorizeNV(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	ps, err := policySessionAt(s, c.handles[2], 3)
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -155,7 +143,7 @@ func cmdPolicyAuthorizeNV(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 
 	// Trial sessions skip the index read and approval-content checks.
 	if ps.Type == tpm2.TPMSEPolicy {
-		if err := c.nvAccess(s.profile, 0, n, nvRead); err != nil {
+		if err := c.nvAccess(s.profile, 0, n, nvReadAccess); err != nil {
 			return nil, nil, err
 		}
 		if !n.Written {
@@ -201,7 +189,7 @@ func cmdPolicyCounterTimer(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	ps, err := policySessionAt(s, c.handles[0], 1)
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}

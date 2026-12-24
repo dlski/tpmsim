@@ -87,23 +87,6 @@ func (s *TPM) flushSequence(obj *object) {
 	}
 }
 
-// sequenceB2 reads a bounded TPM2B parameter and reports TPM_RC_SIZE at the
-// 1-based parameter number when it exceeds limit.
-func sequenceB2(p *wire.Reader, limit, param int) ([]byte, error) {
-	n := int(p.U16())
-	if p.Err() != nil {
-		return nil, p.Err()
-	}
-	if n > limit {
-		return nil, wire.ParamError(tpm2.TPMRCSize, param)
-	}
-	b := p.Take(n)
-	if p.Err() != nil {
-		return nil, p.Err()
-	}
-	return append([]byte(nil), b...), nil
-}
-
 // A first block too short to rule out TPM_GENERATED_VALUE cannot qualify for a
 // ticket.
 func sequenceTicketSafe(data []byte) bool {
@@ -113,7 +96,7 @@ func sequenceTicketSafe(data []byte) bool {
 // cmdHashSequenceStart implements TPM2_HashSequenceStart (Part 3 §17.4).
 // TPM_ALG_NULL starts an event sequence.
 func cmdHashSequenceStart(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	auth, err := sequenceB2(c.p, maxDigestSize, 1)
+	auth, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,7 +123,7 @@ func cmdHashSequenceStart(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 
 // cmdSequenceUpdate implements TPM2_SequenceUpdate (Part 3 §17.7).
 func cmdSequenceUpdate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	buffer, err := sequenceB2(c.p, maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,7 +151,7 @@ func cmdSequenceUpdate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // cmdSequenceComplete implements TPM2_SequenceComplete (Part 3 §17.8).
 // Event sequences require EventSequenceComplete.
 func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	buffer, err := sequenceB2(c.p, maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -232,7 +215,7 @@ func cmdEventSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if pcr != tpm2.TPMRHNull && pcr > pcrCount-1 {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 1)
 	}
-	buffer, err := sequenceB2(c.p, maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}

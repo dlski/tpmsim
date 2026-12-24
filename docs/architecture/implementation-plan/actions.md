@@ -94,7 +94,7 @@ For excess parameters, `endParameters` preserves an earlier reader error and oth
 | [`TPM2_NV_ReadPublic`](../../../tpmsim/nv.go) | `endParameters` | Return the public index definition and Name | [TestNVStateTrajectory](../../../refsim/nv_state_test.go#L15) (Both) |
 | [`TPM2_NV_Write`](../../../tpmsim/nv.go) | `endParameters` | Write the validated range and set WRITTEN | [TestNVWriteBoundary](../../../refsim/nv_state_test.go#L271) (Different) |
 | [`TPM2_NV_Increment`](../../../tpmsim/nv_special.go) | `platformExactParams(0)` | Advance counter and retain maximum | [TestNVCounterStateTrajectory](../../../refsim/nv_state_test.go#L160) (Both) |
-| [`TPM2_NV_Extend`](../../../tpmsim/nv_special.go) | `nvSpecialData` | Commit the extended digest and set WRITTEN | [TestNVOperationsExtend](../../../refsim/nv_operations_test.go#L61) (Both) |
+| [`TPM2_NV_Extend`](../../../tpmsim/nv_special.go) | `readNVExtendData` | Commit the extended digest and set WRITTEN | [TestNVOperationsExtend](../../../refsim/nv_operations_test.go#L61) (Both) |
 | [`TPM2_NV_SetBits`](../../../tpmsim/nv_special.go) | `platformExactParams(8)` | Commit the bitwise union and set WRITTEN | [TestNVOperationsSetBits](../../../refsim/nv_operations_test.go#L119) (Both) |
 | [`TPM2_NV_WriteLock`](../../../tpmsim/nv_lock.go) | `platformExactParams(0)` | Set the write lock if clear | [TestNVStateTrajectory](../../../refsim/nv_state_test.go#L15) (Both) |
 | [`TPM2_NV_GlobalWriteLock`](../../../tpmsim/nv_lock.go) | `platformExactParams(0)` | Write-lock all NV indices with GLOBALLOCK | [TestNVGlobalWriteLock](../../../refsim/nv_global_test.go#L83) (Both) |

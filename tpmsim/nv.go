@@ -168,7 +168,7 @@ func cmdNVWrite(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	if err := c.nvAccess(s.profile, 0, n, nvWrite); err != nil {
+	if err := c.nvAccess(s.profile, 0, n, nvWriteAccess); err != nil {
 		return nil, nil, err
 	}
 	// Part 3 §31.7. Permission and lock failures take precedence. Preserve
@@ -239,7 +239,7 @@ func cmdNVRead(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	if err := c.nvAccess(s.profile, 0, n, nvRead); err != nil {
+	if err := c.nvAccess(s.profile, 0, n, nvReadAccess); err != nil {
 		return nil, nil, err
 	}
 	if !n.Written {
@@ -281,8 +281,8 @@ func cmdNVReadPublic(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 type nvDirection uint8
 
 const (
-	nvRead nvDirection = iota
-	nvWrite
+	nvReadAccess nvDirection = iota
+	nvWriteAccess
 )
 
 // permits checks the direction-specific attributes for an ordinary credential.
@@ -291,11 +291,11 @@ func (n *nvArea) permits(authority tpm2.TPMHandle, dir nvDirection) bool {
 	a := n.Public.Attributes
 	switch authority {
 	case tpm2.TPMRHOwner:
-		return dir == nvRead && a.OwnerRead || dir == nvWrite && a.OwnerWrite
+		return dir == nvReadAccess && a.OwnerRead || dir == nvWriteAccess && a.OwnerWrite
 	case tpm2.TPMRHPlatform, tpm2.TPMRHPlatformNV:
-		return dir == nvRead && a.PPRead || dir == nvWrite && a.PPWrite
+		return dir == nvReadAccess && a.PPRead || dir == nvWriteAccess && a.PPWrite
 	case n.Index:
-		return dir == nvRead && a.AuthRead || dir == nvWrite && a.AuthWrite
+		return dir == nvReadAccess && a.AuthRead || dir == nvWriteAccess && a.AuthWrite
 	}
 	return false
 }
@@ -316,10 +316,10 @@ func (c *cmdCtx) nvPermission(slot int, n *nvArea, dir nvDirection) error {
 // precedence even for an unauthorized access direction.
 func (c *cmdCtx) nvAccess(profile deviceProfile, slot int, n *nvArea, dir nvDirection) error {
 	if profile.platform {
-		if dir == nvRead && n.readLocked() {
+		if dir == nvReadAccess && n.readLocked() {
 			return wire.Errorf(tpm2.TPMRCNVLocked, "tpmsim: NV index 0x%x is read locked", uint32(n.Index))
 		}
-		if dir == nvWrite && n.writeLocked() {
+		if dir == nvWriteAccess && n.writeLocked() {
 			return wire.Errorf(tpm2.TPMRCNVLocked, "tpmsim: NV index 0x%x is write locked", uint32(n.Index))
 		}
 	}

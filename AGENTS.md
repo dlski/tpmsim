@@ -12,6 +12,7 @@ Find the operation in the [command directory](docs/tcg/commands.md). For build a
 - Start from the repository's [TCG baseline and errata](docs/architecture/README.md#tcg). Identify the affected profile and check [documented differences](docs/conformance/README.md).
 - Give each shared decision one owner. Part 1 explains device and session rules, Part 2 defines representations, and Part 3 describes the command. Keep the operation-specific checks, their order and the first effect visible in the handler.
 - For [helpers below the handler](docs/tcg/working-guide.md#helpers-below-the-command-handler), make the distinction between checking and changing state clear. Share the effect when callers have different preconditions. Preserve their refusal order.
+- [Read the caller on its own](docs/tcg/working-guide.md#read-the-caller-on-its-own). Keep straightforward mechanics inline. When a reader has to reconstruct a TPM rule from those mechanics, give the rule a name. Before copying a sibling, check what its helper actually guarantees.
 - Keep command entries in Part 3 order. Match the command name and clause in the registry, handler comment and directory.
 - Keep the simulator and viewer buildable with `CGO_ENABLED=0`. The viewer reads detached public records. Keep native reference dependencies in `refsim/`. Never expose secrets through inspection, traces or examples.
 

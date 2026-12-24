@@ -12,15 +12,15 @@ import (
 // combined nameHash for runtime checking, and restricts the session to
 // TPM2_Duplicate.
 func cmdPolicyDuplicationSelect(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
-	objectName, err := readExternalB2Max(c.p, maxExternalNameBytes, 1)
+	objectName, err := c.p.BoundedTPM2B(maxExternalNameBytes, 1)
 	if err != nil {
 		return nil, nil, err
 	}
-	newParentName, err := readExternalB2Max(c.p, maxExternalNameBytes, 2)
+	newParentName, err := c.p.BoundedTPM2B(maxExternalNameBytes, 2)
 	if err != nil {
 		return nil, nil, err
 	}

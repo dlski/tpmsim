@@ -61,7 +61,7 @@ func cmdNVReadLock(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if n == nil {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 2)
 	}
-	if err := c.nvPermission(0, n, nvRead); err != nil {
+	if err := c.nvPermission(0, n, nvReadAccess); err != nil {
 		return nil, nil, err
 	}
 	if !n.Public.Attributes.ReadSTClear {
@@ -82,7 +82,7 @@ func cmdNVWriteLock(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if n == nil {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 2)
 	}
-	if err := c.nvPermission(0, n, nvWrite); err != nil {
+	if err := c.nvPermission(0, n, nvWriteAccess); err != nil {
 		return nil, nil, err
 	}
 	a := n.Public.Attributes

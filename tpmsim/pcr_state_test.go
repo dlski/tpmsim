@@ -117,3 +117,51 @@ func TestPCRStateOwner(t *testing.T) {
 		}
 	})
 }
+
+func TestPCRReadSelectionAndDigestOrder(t *testing.T) {
+	s := pcrAllocOpen(t)
+	p := &s.startup.pcr
+	for _, b := range p.banks {
+		for i := range b.Values {
+			b.Values[i] = bytes.Repeat([]byte{byte(i)}, b.Digest)
+		}
+	}
+	// The first bank spans both byte boundaries. The second is absent.
+	// Only the first two SHA-1 values fit in the eight-digest response.
+	sel := tpm2.TPMLPCRSelection{PCRSelections: []tpm2.TPMSPCRSelection{
+		{Hash: tpm2.TPMAlgSHA256, PCRSelect: []byte{0x81, 0x81, 0x81, 0xff}},
+		{Hash: tpm2.TPMAlgSHA3256, PCRSelect: []byte{1, 0, 0}},
+		{Hash: tpm2.TPMAlgSHA1, PCRSelect: []byte{2, 4, 8}},
+		{Hash: tpm2.TPMAlgSHA384, PCRSelect: []byte{1, 0, 0}},
+	}}
+	out, err := (tpm2.PCRRead{PCRSelectionIn: sel}).Execute(s.Transport())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]byte{{0x81, 0x81, 0x81, 0}, {0, 0, 0}, {2, 4, 0}, {0, 0, 0}}
+	got := out.PCRSelectionOut.PCRSelections
+	if len(got) != len(want) || len(out.PCRValues.Digests) != 8 {
+		t.Fatalf("got %d banks and %d values", len(got), len(out.PCRValues.Digests))
+	}
+	for i, mask := range want {
+		if got[i].Hash != sel.PCRSelections[i].Hash || !bytes.Equal(got[i].PCRSelect, mask) {
+			t.Errorf("bank %d: got %v, want mask %x in request order", i, got[i], mask)
+		}
+	}
+	var all []byte
+	for i, want := range []struct{ index, size int }{
+		{0, 32}, {7, 32}, {8, 32}, {15, 32}, {16, 32}, {23, 32},
+		{1, 20}, {10, 20}, {19, 20},
+		{0, 48},
+	} {
+		value := bytes.Repeat([]byte{byte(want.index)}, want.size)
+		if i < 8 && !bytes.Equal(out.PCRValues.Digests[i].Buffer, value) {
+			t.Errorf("digest %d: want PCR %d (%d bytes)", i, want.index, want.size)
+		}
+		all = append(all, value...)
+	}
+	sum := sha256.Sum256(all)
+	if !bytes.Equal(p.digestFor(sel, tpm2.TPMAlgSHA256), sum[:]) {
+		t.Fatal("digest must cover the whole selection in order, including values beyond the read limit")
+	}
+}

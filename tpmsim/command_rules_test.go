@@ -121,3 +121,23 @@ func TestAuxiliaryParameterDirections(t *testing.T) {
 		t.Fatalf("PolicyPCR output protection: %v", err)
 	}
 }
+
+func TestPolicySessionHandlePositions(t *testing.T) {
+	slots := newSessionSlots()
+	trial := &session{Type: tpm2.TPMSETrial, Handle: 0x03000000}
+	hmac := &session{Type: tpm2.TPMSEHMAC, Handle: 0x02000000}
+	slots.install(trial.Handle, trial)
+	slots.install(hmac.Handle, hmac)
+	for i, cc := range []tpm2.TPMCC{tpm2.TPMCCPolicyPCR, tpm2.TPMCCPolicySecret, tpm2.TPMCCPolicyNV} {
+		c := cmdCtx{spec: commands[cc], handles: make([]tpm2.TPMHandle, i+1)}
+		c.handles[i] = trial.Handle
+		if got, err := c.policySession(&slots); err != nil || got != trial {
+			t.Fatalf("%s: trial session at H%d: %v", c.spec.name, i+1, err)
+		}
+		c.handles[i] = hmac.Handle
+		want := tpm2.TPMRCHandle | tpm2.TPMRC((i+1)<<8)
+		if _, err := c.policySession(&slots); rcOf(err) != want {
+			t.Errorf("%s: HMAC session returned %#x, want %#x", c.spec.name, rcOf(err), want)
+		}
+	}
+}

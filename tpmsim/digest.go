@@ -29,10 +29,10 @@ func readDigestInput(r *wire.Reader, pub *tpm2.TPMTPublic) (signScheme, []byte, 
 	if !ok {
 		return signScheme{}, nil, wire.HandleError(tpm2.TPMRCScheme, 1)
 	}
-	if _, err := readExternalB2Max(r, 0, 1); err != nil {
+	if _, err := r.BoundedTPM2B(0, 1); err != nil {
 		return signScheme{}, nil, err
 	}
-	sum, err := readExternalB2Max(r, h.Size(), 2)
+	sum, err := r.BoundedTPM2B(h.Size(), 2)
 	if err != nil {
 		return signScheme{}, nil, err
 	}
@@ -96,7 +96,7 @@ func cmdSignDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	}
 	tag := tpm2.TPMST(c.p.U16())
 	hier := c.p.Handle()
-	mac, err := readExternalB2Max(c.p, maxDigestSize, 3)
+	mac, err := c.p.BoundedTPM2B(maxDigestSize, 3)
 	if err != nil {
 		return nil, nil, err
 	}

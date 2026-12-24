@@ -39,29 +39,27 @@ func cmdPCRRead(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	var outSel wire.Writer
 	outSel.U32(uint32(len(sel.PCRSelections)))
 	var values wire.Writer
-	var n uint32
+	var count uint32
 	for _, one := range sel.PCRSelections {
-		b := s.startup.pcr.bank(one.Hash)
-		mask := make([]byte, len(one.PCRSelect))
-		for i := 0; i < pcrCount && b != nil; i++ {
-			if i/8 >= len(one.PCRSelect) || one.PCRSelect[i/8]&(1<<uint(i%8)) == 0 {
-				continue
-			}
-			if n >= maxPCRReadDigests {
+		bank := s.startup.pcr.bank(one.Hash)
+		requested := pcrMask(one.PCRSelect)
+		returned := make(pcrMask, len(requested))
+		for i := range requested.indices {
+			if bank == nil || count >= maxPCRReadDigests {
 				break
 			}
-			mask[i/8] |= 1 << uint(i%8)
-			values.TPM2B(b.Values[i])
-			n++
+			returned.set(i)
+			values.TPM2B(bank.Values[i])
+			count++
 		}
 		outSel.U16(uint16(one.Hash))
-		outSel.U8(uint8(len(mask)))
-		outSel.Raw(mask)
+		outSel.U8(uint8(len(returned)))
+		outSel.Raw(returned)
 	}
 	var w wire.Writer
 	w.U32(s.startup.pcr.generation())
 	w.Raw(outSel.Bytes())
-	w.U32(n)
+	w.U32(count)
 	w.Raw(values.Bytes())
 	return nil, w.Bytes(), nil
 }

@@ -154,9 +154,9 @@ func (s *TPM) capability(cap tpm2.TPMCap, property, count uint32) (data []byte, 
 		var w wire.Writer
 		w.U32(uint32(len(s.startup.pcr.banks)))
 		for _, b := range s.startup.pcr.banks {
-			mask := make([]byte, (pcrCount+7)/8)
+			mask := make(pcrMask, (pcrCount+7)/8)
 			for i := 0; i < pcrCount; i++ {
-				mask[i/8] |= 1 << uint(i%8)
+				mask.set(i)
 			}
 			w.U16(uint16(b.Alg))
 			w.U8(uint8(len(mask)))

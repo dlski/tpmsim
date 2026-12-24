@@ -75,3 +75,28 @@ func TestReadAuthValue(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundedTPM2B(t *testing.T) {
+	input := []byte{0, 2, 1, 2, 3}
+	r := NewReader(input)
+	got, err := r.BoundedTPM2B(2, 3)
+	input[2] = 9
+	if err != nil || !bytes.Equal(got, []byte{1, 2}) || r.U8() != 3 {
+		t.Fatalf("want independent payload and next field intact, got %x, %v", got, err)
+	}
+
+	for _, tc := range []struct {
+		input []byte
+		want  tpm2.TPMRC
+	}{
+		{[]byte{0}, tpm2.TPMRCCommandSize},
+		{[]byte{0, 2, 1}, tpm2.TPMRCCommandSize},
+		{[]byte{0, 3}, 0x3d5}, // SIZE on parameter 3 takes precedence over missing data.
+	} {
+		_, err := NewReader(tc.input).BoundedTPM2B(2, 3)
+		var failure *Error
+		if !errors.As(err, &failure) || failure.Code != tc.want {
+			t.Errorf("%x: got %v, want %#x", tc.input, err, tc.want)
+		}
+	}
+}

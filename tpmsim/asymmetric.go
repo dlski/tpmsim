@@ -28,25 +28,6 @@ type rsaDecryptScheme struct {
 	hash tpm2.TPMAlgID // OAEP hash, otherwise NULL
 }
 
-func asymReadB2(r *wire.Reader, maxBytes, param int) ([]byte, error) {
-	if r.Err() != nil {
-		return nil, r.Err()
-	}
-	if r.Remaining() < 2 {
-		r.Fail()
-		return nil, r.Err()
-	}
-	n := int(r.U16())
-	if n > maxBytes {
-		return nil, wire.ParamError(tpm2.TPMRCSize, param)
-	}
-	if r.Remaining() < n {
-		r.Fail()
-		return nil, r.Err()
-	}
-	return append([]byte(nil), r.Take(n)...), nil
-}
-
 func asymParseRSADecryptScheme(r *wire.Reader) (rsaDecryptScheme, error) {
 	if r.Err() != nil {
 		return rsaDecryptScheme{}, r.Err()
@@ -167,7 +148,7 @@ func cmdRSAEncrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !obj.Public.ObjectAttributes.Decrypt {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	message, err := asymReadB2(c.p, asymMaxRSABytes, 1)
+	message, err := c.p.BoundedTPM2B(asymMaxRSABytes, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -175,7 +156,7 @@ func cmdRSAEncrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	label, err := asymReadB2(c.p, asymMaxLabelBytes, 3)
+	label, err := c.p.BoundedTPM2B(asymMaxLabelBytes, 3)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -218,7 +199,7 @@ func cmdRSADecrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if obj.Public.ObjectAttributes.Restricted || !obj.Public.ObjectAttributes.Decrypt {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	cipherText, err := asymReadB2(c.p, asymMaxRSABytes, 1)
+	cipherText, err := c.p.BoundedTPM2B(asymMaxRSABytes, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -226,7 +207,7 @@ func cmdRSADecrypt(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	label, err := asymReadB2(c.p, asymMaxLabelBytes, 3)
+	label, err := c.p.BoundedTPM2B(asymMaxLabelBytes, 3)
 	if err != nil {
 		return nil, nil, err
 	}

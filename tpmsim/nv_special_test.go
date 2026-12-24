@@ -330,3 +330,28 @@ func TestNVWriteSpecialResultPosition(t *testing.T) {
 		}
 	}
 }
+
+func TestNVTypeAndAccessPrecedence(t *testing.T) {
+	s := openNVSpecialTPM(t)
+	const index = tpm2.TPMHandle(0x01502010)
+	attrs := nvSpecialAttrs(tpm2.TPMNTCounter)
+	attrs.OwnerWrite = false
+	defineNVSpecial(t, s, index, tpm2.TPMNTCounter, tpm2.TPMAlgSHA256, 8, attrs)
+	// Both requests use the wrong index type and lack owner write permission.
+	for _, tc := range []struct {
+		cc     tpm2.TPMCC
+		params []byte
+		want   tpm2.TPMRC
+	}{
+		{tpm2.TPMCCNVWrite, []byte{0, 1, 7, 0, 0}, tpm2.TPMRCNVAuthorization},
+		{tpm2.TPMCCNVExtend, []byte{0, 1, 7}, tpm2.TPMRCAttributes | tpm2.TPMRC(2<<8)},
+	} {
+		code, _ := nvSpecialCall(t, s, tc.cc, tpm2.TPMRHOwner, index, tc.params)
+		if code != uint32(tc.want) {
+			t.Errorf("%v returned %#x, want %#x", tc.cc, code, tc.want)
+		}
+		if s.device.nv.lookup(index).Written {
+			t.Fatal("refusal wrote the counter")
+		}
+	}
+}

@@ -9,14 +9,6 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-func policySession(s *TPM, h tpm2.TPMHandle) (*session, error) {
-	ps := s.startup.sessions.lookup(h)
-	if ps == nil || (ps.Type != tpm2.TPMSEPolicy && ps.Type != tpm2.TPMSETrial) {
-		return nil, wire.HandleError(tpm2.TPMRCHandle, 1)
-	}
-	return ps, nil
-}
-
 func policyCC(cc tpm2.TPMCC) []byte { return binary.BigEndian.AppendUint32(nil, uint32(cc)) }
 
 // parsePolicyPCRSelection requires allocated banks and 3-byte PCR masks.
@@ -52,7 +44,7 @@ func parsePolicyPCRSelection(pcr *pcrState, r *wire.Reader) (tpm2.TPMLPCRSelecti
 // cmdPolicyPCR implements TPM2_PolicyPCR (Part 3 §23.7).
 // Bind the policy to selected measurements and remember the live PCR generation.
 func cmdPolicyPCR(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -103,7 +95,7 @@ func cmdPolicyPCR(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // cmdPolicyCommandCode implements TPM2_PolicyCommandCode (Part 3 §23.11).
 // Bind subsequent authorization to a single command code.
 func cmdPolicyCommandCode(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -129,7 +121,7 @@ func cmdPolicyCommandCode(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // cmdPolicyRestart implements TPM2_PolicyRestart (Part 3 §11.2).
 // Reset assertions and deadlines while keeping the session identity.
 func cmdPolicyRestart(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}

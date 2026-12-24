@@ -50,6 +50,16 @@ Use [State ownership](../architecture/ownership.md) to choose the receiver for a
 
 A handler tells the reader **why this operation is allowed now**. A helper can answer a narrower question or perform a state change shared by several operations. These are functions close to the state they own. They need no extra dispatch layer.
 
+### Read the caller on its own
+
+Cover the helper bodies. Can a reader explain the decision, what can still fail and when state changes? Opening a helper to verify the details is normal. If the reader has to open it to discover *which decision it makes*, try a clearer name, a more precise input or bringing the few relevant lines back into the caller.
+
+- **Keep an obvious operation visible.** In [NV_SetBits](../../tpmsim/nv_special.go), `old | bits` says exactly how the value changes. The interesting rule is what counts as the old value on the first write.
+- **Name a decision that must stay consistent.** In [response processing](../../tpmsim/response.go), sizing and encoding both ask `needsResponseHMAC`. A reader can see why the reserved space and emitted bytes agree. Each caller handles its own work of counting or writing bytes.
+- **Separate representation from command policy.** [PCR_Read](../../tpmsim/pcr_cmds.go) and [digestFor](../../tpmsim/pcr.go) interpret the same selection bits. Only the read limits how many digests it returns. Keep the returned bit and its digest together so a reader can check their correspondence.
+
+When a helper spreads beyond its original command, name it for the guarantee its callers share. Compare a case where an apparently equivalent replacement would matter. For example, [BoundedTPM2B](../../tpmsim/internal/wire/codec.go) returns `COMMAND_SIZE` for a truncated payload within its limit, while [attestExtraRead2B](../../tpmsim/attest_extra.go) returns `INSUFFICIENT` with the parameter position. Preserve that distinction during cleanup.
+
 ### What makes an NV index writable?
 
 There is no single `writableNV` decision for every operation. Follow [ordinary writes](../../tpmsim/nv.go), [typed updates](../../tpmsim/nv_special.go) and [lock commands](../../tpmsim/nv_lock.go) side by side.
@@ -60,7 +70,7 @@ There is no single `writableNV` decision for every operation. Follow [ordinary w
 | `cmdCtx.nvAccess` | Checks the applicable platform lock, then permission. | The handler still owns the index type, transfer constraints and value to write. |
 | `writeNV` | Calls [nvStore.write](../../tpmsim/nv_store.go) to update the index and counter maximum, then records one effect when tracing. | The caller supplies a valid range and the final bytes. Increment obtains its next value from the store before committing. |
 
-`NV_Write` checks access before rejecting an incompatible index type. `NV_Increment`, `NV_SetBits` and `NV_Extend` use `nvSpecialIndex` to check type before access. All four converge at `writeNV`. Combining the checks into one helper could change which error wins. If ordinary range validation grows, a name such as `checkNVWriteRange` states exactly what it establishes.
+`NV_Write` checks access before rejecting an incompatible index type. `NV_Increment`, `NV_SetBits` and `NV_Extend` use `nvIndexOfType` to check type before access. All four converge at `writeNV`. Combining the checks into one helper could change which error wins. If ordinary range validation grows, a name such as `checkNVWriteRange` states exactly what it establishes.
 
 ### How to read or introduce a helper
 

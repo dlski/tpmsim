@@ -22,21 +22,6 @@ const maxExternalRSABytes = 512
 // largest digest this TPM supports.
 const maxExternalNameBytes = 2 + maxDigestSize
 
-func readExternalB2Max(r *wire.Reader, max, param int) ([]byte, error) {
-	n := int(r.U16())
-	if r.Err() != nil {
-		return nil, r.Err()
-	}
-	if n > max {
-		return nil, wire.ParamError(tpm2.TPMRCSize, param)
-	}
-	b := r.Take(n)
-	if r.Err() != nil {
-		return nil, r.Err()
-	}
-	return append([]byte(nil), b...), nil
-}
-
 func isExternalHierarchy(h tpm2.TPMHandle) bool {
 	switch h {
 	case tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHEndorsement, tpm2.TPMRHNull:
@@ -219,7 +204,7 @@ func parseExternalSignature(r *wire.Reader, param int) (parsedExternalSignature,
 		if _, ok := tpmalg.LookupHash(hash); !ok {
 			return out, wire.ParamError(tpm2.TPMRCHash, param)
 		}
-		sig, err := readExternalB2Max(r, maxExternalRSABytes, param)
+		sig, err := r.BoundedTPM2B(maxExternalRSABytes, param)
 		if err != nil {
 			return out, err
 		}
@@ -233,11 +218,11 @@ func parseExternalSignature(r *wire.Reader, param int) (parsedExternalSignature,
 		if _, ok := tpmalg.LookupHash(hash); !ok {
 			return out, wire.ParamError(tpm2.TPMRCHash, param)
 		}
-		sigR, err := readExternalB2Max(r, maxECCKeyBytes, param)
+		sigR, err := r.BoundedTPM2B(maxECCKeyBytes, param)
 		if err != nil {
 			return out, err
 		}
-		sigS, err := readExternalB2Max(r, maxECCKeyBytes, param)
+		sigS, err := r.BoundedTPM2B(maxECCKeyBytes, param)
 		if err != nil {
 			return out, err
 		}
@@ -323,7 +308,7 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	digest, err := readExternalB2Max(c.p, maxDigestSize, 1)
+	digest, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -403,7 +388,7 @@ func readVerifiedTicket(r *wire.Reader, digestEnabled bool) (verificationTicket,
 		}
 	}
 	var err error
-	ticket.mac, err = readExternalB2Max(r, maxDigestSize, 4)
+	ticket.mac, err = r.BoundedTPM2B(maxDigestSize, 4)
 	return ticket, err
 }
 
@@ -412,19 +397,19 @@ func readVerifiedTicket(r *wire.Reader, digestEnabled bool) (verificationTicket,
 // checks the approved policy and its verified ticket. Then replace the digest
 // with the keySign/policyRef authorizing digest.
 func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
-	approvedPolicy, err := policySecretB2(c.p, 1)
+	approvedPolicy, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
-	policyRef, err := policySecretB2(c.p, 2)
+	policyRef, err := c.p.BoundedTPM2B(maxDigestSize, 2)
 	if err != nil {
 		return nil, nil, err
 	}
-	keySign, err := readExternalB2Max(c.p, maxExternalNameBytes, 3)
+	keySign, err := c.p.BoundedTPM2B(maxExternalNameBytes, 3)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -39,11 +39,11 @@ func extendPolicyAssertion(ps *session, cc tpm2.TPMCC, body []byte) error {
 // PolicySecret, so equal repeats extend the digest while a different value or
 // another union assertion conflicts.
 func cmdPolicyCpHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
-	cpHash, err := policySecretB2(c.p, 1)
+	cpHash, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -70,11 +70,11 @@ func cmdPolicyCpHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // The nameHash occupies the same union slot as cpHash/templateHash. Any
 // second call, even with the same value, is a TPM_RC_CPHASH conflict.
 func cmdPolicyNameHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
-	nameHash, err := policySecretB2(c.p, 1)
+	nameHash, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -99,11 +99,11 @@ func cmdPolicyNameHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // Repeated equal templates extend the digest; a different template is a value
 // error, and another union assertion is a cpHash conflict before size checks.
 func cmdPolicyTemplate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
-	templateHash, err := policySecretB2(c.p, 1)
+	templateHash, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -131,7 +131,7 @@ func cmdPolicyTemplate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // cmdPolicyAuthValue implements TPM2_PolicyAuthValue (Part 3 §23.17).
 // Add the command to the digest and require an HMAC containing the authValue.
 func cmdPolicyAuthValue(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,7 +151,7 @@ func cmdPolicyAuthValue(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // TCG hashes TPM_CC_PolicyAuthValue for PolicyPassword as well, then selects
 // plaintext password authorization instead of an HMAC.
 func cmdPolicyPassword(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -172,7 +172,7 @@ func cmdPolicyPassword(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // The digest covers the supplied locality byte, while the state keeps the
 // merged restriction.
 func cmdPolicyLocality(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -214,7 +214,7 @@ func cmdPolicyLocality(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // Defer the presence check until authorization. The simulator has no asserted
 // presence signal.
 func cmdPolicyPhysicalPresence(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,7 +233,7 @@ func cmdPolicyPhysicalPresence(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // TPMI_YES_NO is restricted to 0/1; repeated equal values extend the digest,
 // and a conflicting value is reported against writtenSet.
 func cmdPolicyNVWritten(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}

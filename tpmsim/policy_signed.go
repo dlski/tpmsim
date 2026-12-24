@@ -134,15 +134,15 @@ func (s *TPM) authTicket(tag tpm2.TPMST, hier tpm2.TPMHandle, timeout uint64, ex
 // A trial session only computes the digest. A negative expiration on a real
 // session requests an authorization ticket.
 func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	nonceTPM, err := policySecretB2(c.p, 1)
+	nonceTPM, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
-	cpHashA, err := policySecretB2(c.p, 2)
+	cpHashA, err := c.p.BoundedTPM2B(maxDigestSize, 2)
 	if err != nil {
 		return nil, nil, err
 	}
-	policyRef, err := policySecretB2(c.p, 3)
+	policyRef, err := c.p.BoundedTPM2B(maxDigestSize, 3)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -157,7 +157,7 @@ func cmdPolicySigned(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	ps, err := policySessionAt(s, c.handles[1], 2)
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -250,15 +250,15 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	cpHashA, err := policySecretB2(c.p, 2)
+	cpHashA, err := c.p.BoundedTPM2B(maxDigestSize, 2)
 	if err != nil {
 		return nil, nil, err
 	}
-	policyRef, err := policySecretB2(c.p, 3)
+	policyRef, err := c.p.BoundedTPM2B(maxDigestSize, 3)
 	if err != nil {
 		return nil, nil, err
 	}
-	authName, err := readExternalB2Max(c.p, maxExternalNameBytes, 4)
+	authName, err := c.p.BoundedTPM2B(maxExternalNameBytes, 4)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -276,7 +276,7 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !isExternalHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 5)
 	}
-	ticketDigest, err := readExternalB2Max(c.p, maxDigestSize, 5)
+	ticketDigest, err := c.p.BoundedTPM2B(maxDigestSize, 5)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -284,7 +284,7 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 
-	ps, err := policySessionAt(s, c.handles[0], 1)
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}

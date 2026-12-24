@@ -69,6 +69,27 @@ func (r *Reader) TPM2B() []byte {
 	return r.Take(n)
 }
 
+// BoundedTPM2B copies the payload. An oversized declared length gives
+// SIZE at the one-based parameter position, even if the body is missing.
+// A truncated field within the limit gives COMMAND_SIZE.
+func (r *Reader) BoundedTPM2B(limit, param int) ([]byte, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	n := int(r.U16())
+	if r.err != nil {
+		return nil, r.err
+	}
+	if n > limit {
+		return nil, ParamError(tpm2.TPMRCSize, param)
+	}
+	b := r.Take(n)
+	if r.err != nil {
+		return nil, r.err
+	}
+	return append([]byte(nil), b...), nil
+}
+
 // Rest returns a view of the unread input bytes.
 func (r *Reader) Rest() []byte { return r.b[r.off:] }
 

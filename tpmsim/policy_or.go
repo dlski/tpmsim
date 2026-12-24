@@ -12,7 +12,7 @@ import (
 // cmdPolicyOR implements TPM2_PolicyOR (Part 3 §23.6).
 // A real policy must already match one branch. The new digest commits to the complete ordered list.
 func cmdPolicyOR(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	ps, err := policySession(s, c.handles[0])
+	ps, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}

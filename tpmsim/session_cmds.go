@@ -8,42 +8,33 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// policySecretB2 reads one TPM2B_NONCE or TPM2B_DIGEST field of
-// TPM2_PolicySecret, whose largest legal size is sizeof(TPMU_HA).
-func policySecretB2(p *wire.Reader, param int) ([]byte, error) {
-	n := int(p.U16())
-	if p.Err() != nil {
-		return nil, p.Err()
+// policySession resolves the policy or trial session in the command's
+// registered handle slot. The same one-based position identifies a refusal.
+func (c *cmdCtx) policySession(slots *sessionSlots) (*session, error) {
+	position := c.spec.sessionHandle
+	ps := slots.lookup(c.handles[position-1])
+	if ps == nil || (ps.Type != tpm2.TPMSEPolicy && ps.Type != tpm2.TPMSETrial) {
+		return nil, wire.HandleError(tpm2.TPMRCHandle, position)
 	}
-	if n > maxDigestSize {
-		return nil, wire.ParamError(tpm2.TPMRCSize, param)
-	}
-	b := p.Take(n)
-	if p.Err() != nil {
-		return nil, p.Err()
-	}
-	return append([]byte(nil), b...), nil
+	return ps, nil
 }
 
 // cmdPolicySecret implements TPM2_PolicySecret (Part 3 §23.4).
 // Bind the policy to the authorizing Name, optional command hash and expiration.
 func cmdPolicySecret(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	sess := s.startup.sessions.lookup(c.handles[1])
-	if sess == nil {
-		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 2)
-	}
-	if sess.Type != tpm2.TPMSEPolicy && sess.Type != tpm2.TPMSETrial {
-		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 2)
-	}
-	nonceTPM, err := policySecretB2(c.p, 1)
+	sess, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}
-	cpHashA, err := policySecretB2(c.p, 2)
+	nonceTPM, err := c.p.BoundedTPM2B(maxDigestSize, 1)
 	if err != nil {
 		return nil, nil, err
 	}
-	policyRef, err := policySecretB2(c.p, 3)
+	cpHashA, err := c.p.BoundedTPM2B(maxDigestSize, 2)
+	if err != nil {
+		return nil, nil, err
+	}
+	policyRef, err := c.p.BoundedTPM2B(maxDigestSize, 3)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -99,7 +90,7 @@ func cmdPolicyGetDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	sess, err := policySession(s, c.handles[0])
+	sess, err := c.policySession(&s.startup.sessions)
 	if err != nil {
 		return nil, nil, err
 	}

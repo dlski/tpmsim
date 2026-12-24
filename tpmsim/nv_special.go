@@ -34,10 +34,10 @@ func nvSpecialDefinitionValid(pub *tpm2.TPMSNVPublic) error {
 	}
 }
 
-// nvSpecialIndex returns the index at handles[1] after checking that its
-// definition has the expected type. Definition and restore enforce size.
-func nvSpecialIndex(s *TPM, c *cmdCtx, want tpm2.TPMNT) (*nvArea, error) {
-	n := s.device.nv.lookup(c.handles[1])
+// The second handle selects the index. Check its type before access for
+// Increment, SetBits and Extend. Ordinary Write checks access first.
+func (c *cmdCtx) nvIndexOfType(store *nvStore, want tpm2.TPMNT) (*nvArea, error) {
+	n := store.lookup(c.handles[1])
 	if n == nil {
 		return nil, wire.HandleError(tpm2.TPMRCHandle, 2)
 	}
@@ -47,9 +47,8 @@ func nvSpecialIndex(s *TPM, c *cmdCtx, want tpm2.TPMNT) (*nvArea, error) {
 	return n, nil
 }
 
-// nvSpecialData reads the sole TPM2B_MAX_NV_BUFFER parameter and rejects a
-// truncated or trailing parameter area.
-func nvSpecialData(c *cmdCtx) ([]byte, error) {
+// Check framing here. The transfer limit applies after type and access checks.
+func (c *cmdCtx) readNVExtendData() ([]byte, error) {
 	if c.p.Remaining() < 2 {
 		return nil, wire.ParamError(tpm2.TPMRCInsufficient, 1)
 	}
@@ -76,19 +75,17 @@ func cmdNVIncrement(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := platformExactParams(c, 0); err != nil {
 		return nil, nil, err
 	}
-	n, err := nvSpecialIndex(s, c, tpm2.TPMNTCounter)
+	n, err := c.nvIndexOfType(&s.device.nv, tpm2.TPMNTCounter)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.nvAccess(s.profile, 0, n, nvWrite); err != nil {
+	if err := c.nvAccess(s.profile, 0, n, nvWriteAccess); err != nil {
 		return nil, nil, err
 	}
 	next, err := s.device.nv.nextCounter(n)
 	if err != nil {
 		return nil, nil, err
 	}
-	// writeNV commits the value and the store advances the high-water mark
-	// before recording the single write effect.
 	s.writeNV(n, 0, nvPutUint64(next))
 	return nil, nil, nil
 }
@@ -100,11 +97,11 @@ func cmdNVSetBits(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	bits := binary.BigEndian.Uint64(c.p.Take(8))
-	n, err := nvSpecialIndex(s, c, tpm2.TPMNTBits)
+	n, err := c.nvIndexOfType(&s.device.nv, tpm2.TPMNTBits)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.nvAccess(s.profile, 0, n, nvWrite); err != nil {
+	if err := c.nvAccess(s.profile, 0, n, nvWriteAccess); err != nil {
 		return nil, nil, err
 	}
 	var old uint64
@@ -116,25 +113,34 @@ func cmdNVSetBits(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 }
 
 // cmdNVExtend implements TPM2_NV_Extend (Part 3 §31.9).
-// Use NameAlg to hash the previous digest (initially all zeros) followed by the new data.
 func cmdNVExtend(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	data, err := nvSpecialData(c)
+	data, err := c.readNVExtendData()
 	if err != nil {
 		return nil, nil, err
 	}
-	n, err := nvSpecialIndex(s, c, tpm2.TPMNTExtend)
+	n, err := c.nvIndexOfType(&s.device.nv, tpm2.TPMNTExtend)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.nvAccess(s.profile, 0, n, nvWrite); err != nil {
+	if err := c.nvAccess(s.profile, 0, n, nvWriteAccess); err != nil {
 		return nil, nil, err
 	}
 	if len(data) > s.profile.nvBufferMax {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 1)
 	}
+	next, err := n.extendedDigest(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.writeNV(n, 0, next)
+	return nil, nil, nil
+}
+
+// The first extension uses a zero digest of the length selected by NameAlg.
+func (n *nvArea) extendedDigest(data []byte) ([]byte, error) {
 	h, ok := tpmalg.LookupHash(n.Public.NameAlg)
 	if !ok {
-		return nil, nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: NV index 0x%x has an unsupported name algorithm", uint32(n.Index))
+		return nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: NV index 0x%x has an unsupported name algorithm", uint32(n.Index))
 	}
 	old := make([]byte, h.Size())
 	if n.Written {
@@ -143,6 +149,5 @@ func cmdNVExtend(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	d := h.New()
 	d.Write(old)
 	d.Write(data)
-	s.writeNV(n, 0, d.Sum(nil))
-	return nil, nil, nil
+	return d.Sum(nil), nil
 }

@@ -16,6 +16,25 @@ const pcrStartupCounter = 21
 // maxPCRReadDigests is the number of PCR digests one TPM2_PCR_Read returns.
 const maxPCRReadDigests = 8
 
+// A PCR selection numbers bits from the low bit of each byte.
+// Ignore bits beyond the implemented PCRs even in a wider request.
+type pcrMask []byte
+
+func (m pcrMask) indices(yield func(int) bool) {
+	for i := range min(pcrCount, len(m)*8) {
+		if m[i/8]&(1<<uint(i%8)) == 0 {
+			continue
+		}
+		if !yield(i) {
+			return
+		}
+	}
+}
+
+func (m pcrMask) set(i int) {
+	m[i/8] |= 1 << uint(i%8)
+}
+
 // pcrState owns the active startup PCR banks and their update generation.
 // Pending bank allocation stays in persistent state.
 type pcrState struct {
@@ -152,10 +171,8 @@ func (p *pcrState) digestFor(sel tpm2.TPMLPCRSelection, hashAlg tpm2.TPMAlgID) [
 		if b == nil {
 			continue
 		}
-		for i := 0; i < pcrCount; i++ {
-			if i/8 < len(one.PCRSelect) && one.PCRSelect[i/8]&(1<<uint(i%8)) != 0 {
-				concat = append(concat, b.Values[i]...)
-			}
+		for i := range pcrMask(one.PCRSelect).indices {
+			concat = append(concat, b.Values[i]...)
 		}
 	}
 	return tpmalg.Digest(hashAlg, concat)
