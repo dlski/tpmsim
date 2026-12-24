@@ -156,7 +156,7 @@ func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if !wire.IsHierarchy(hierarchy) {
+	if !wire.IsBaseHierarchy(hierarchy) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 2)
 	}
 	if err := c.endParameters(); err != nil {

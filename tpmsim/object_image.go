@@ -80,7 +80,7 @@ func encodeObject(o *object) (objectImage, error) {
 }
 
 func decodeObject(img objectImage) (*object, error) {
-	if !wire.IsHierarchy(img.Hierarchy) {
+	if !wire.IsBaseHierarchy(img.Hierarchy) {
 		return nil, errors.New("tpmsim: invalid object hierarchy")
 	}
 	decoded, err := decodePublic(img.Public)

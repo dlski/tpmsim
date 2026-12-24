@@ -27,6 +27,8 @@ The [client package](../../tpmsim/digest/digest.go) supplies the v185 fields alo
 
 `Ticket.Authorize` preserves the received encoding. A caller that needs the algorithm for a short NULL ticket can read it from the signature. The [client tests](../../tpmsim/digest/digest_test.go) check the exact bytes, inconsistent Go signature unions and malformed replies. Trial sessions still parse the fields before computing a policy.
 
+The client checks the [Part 2 selectors](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=122) in Tables 59 and 77. It can forward a peer's firmware- or SVN-limited hierarchy and fixed-output hash. This device implements the four base hierarchies and its own [hash registry](../../tpmsim/internal/alg/hash.go). The [client tests](../../tpmsim/digest/digest_test.go) use synthetic replies to exercise selectors beyond the device profile.
+
 ## Where the decisions live
 
 - [Hash and Sign](../../tpmsim/attest.go) and [SequenceComplete](../../tpmsim/sequences.go) keep their command-specific parameter order. Sign can select a scheme. [SignDigest](../../tpmsim/digest.go) requires one fixed by the key. Both check restricted signing tickets against their issuer, which can differ from the key hierarchy.

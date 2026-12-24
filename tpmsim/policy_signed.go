@@ -273,7 +273,7 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if !wire.IsHierarchy(hier) {
+	if !wire.IsBaseHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 5)
 	}
 	ticketDigest, err := c.p.BoundedTPM2B(maxDigestSize, 5)

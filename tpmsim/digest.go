@@ -117,7 +117,7 @@ func cmdSignDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if tag != tpm2.TPMSTHashCheck {
 		return nil, nil, wire.ParamError(tpm2.TPMRCTag, 3)
 	}
-	if !wire.IsHierarchy(hier) {
+	if !wire.IsBaseHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 	if obj.Public.ObjectAttributes.Restricted || len(mac) != 0 {

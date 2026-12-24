@@ -9,9 +9,9 @@ const (
 	STDigestVerified        tpm2.TPMST = 0x8027
 )
 
-// IsHierarchy checks the TPMI_RH_HIERARCHY values including TPM_RH_NULL.
-// Whether the selected hierarchy is enabled depends on the running device.
-func IsHierarchy(h tpm2.TPMHandle) bool {
+// IsBaseHierarchy accepts the four TPMI_RH_HIERARCHY selectors without
+// a firmware or security version limit (Part 2, Table 59).
+func IsBaseHierarchy(h tpm2.TPMHandle) bool {
 	switch h {
 	case tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHEndorsement, tpm2.TPMRHNull:
 		return true

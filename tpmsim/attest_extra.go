@@ -13,7 +13,7 @@ import (
 const (
 	// TPM2B_DATA and TPM2B_NAME are bounded by TPMT_HA and TPMU_NAME
 	// respectively.
-	maxAttestExtraData = 66
+	maxQualifyingData  = 66
 	maxAttestExtraName = 66
 )
 
@@ -95,7 +95,7 @@ func attestExtraReadCreationTicket(r *wire.Reader) (tpm2.TPMTTKCreation, error) 
 		return tk, wire.ParamError(tpm2.TPMRCInsufficient, 4)
 	}
 	h := tpm2.TPMHandle(r.U32())
-	if !wire.IsHierarchy(h) {
+	if !wire.IsBaseHierarchy(h) {
 		return tk, wire.ParamError(tpm2.TPMRCValue, 4)
 	}
 	tk.Hierarchy = tpm2.TPMIRHHierarchy(h)
@@ -177,7 +177,7 @@ func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	qualifying, err := attestExtraRead2B(c.p, maxAttestExtraData, 1)
+	qualifying, err := attestExtraRead2B(c.p, maxQualifyingData, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -225,7 +225,7 @@ func cmdGetTime(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	qualifying, err := attestExtraRead2B(c.p, maxAttestExtraData, 1)
+	qualifying, err := attestExtraRead2B(c.p, maxQualifyingData, 1)
 	if err != nil {
 		return nil, nil, err
 	}

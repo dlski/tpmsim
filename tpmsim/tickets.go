@@ -112,7 +112,7 @@ func readVerifiedTicket(r *wire.Reader, digestEnabled bool) (verificationTicket,
 	if r.Err() != nil {
 		return ticket, r.Err()
 	}
-	if !wire.IsHierarchy(ticket.hierarchy) {
+	if !wire.IsBaseHierarchy(ticket.hierarchy) {
 		return ticket, wire.ParamError(tpm2.TPMRCValue, 4)
 	}
 	if ticket.tag == wire.STDigestVerified && !r.ShortNullTicket(ticket.hierarchy) {

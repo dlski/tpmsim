@@ -102,6 +102,10 @@ The accompanying Go tests use synthetic fixtures. The optional [reference suite]
 
 [Part 1 §11.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=84) ties ticket use to hierarchy availability. The test creates a restricted endorsement key and disables the **owner** hierarchy that issued its hash-check ticket. All four engines can still compute Hash and issue an owner ticket. Microsoft, swtpm and the pinned fwTPM also accept the earlier ticket in Sign while owner is disabled. The simulator follows §11.5 and returns TICKET at parameter 3 (0x3E0). Re-enabling owner restores use of the original ticket on every engine. The [local tests](../../tpmsim/conformance/ticket_test.go) also cover SignDigest, a split generated prefix and SequenceComplete. These results concern command parameters, independently of access to the key handle.
 
+## Signing and attestation bounds
+
+[Signing comparisons](../../refsim/signing_bounds_test.go) exercise a restricted ECC key. Sign accepts at most 64 bytes in each TPM2B_DIGEST. A 65-byte digest gives SIZE at parameter 1 (0x1D5), and a 65-byte ticket MAC gives SIZE at parameter 3 (0x3D5). Scheme and ticket checks still apply within the wire limit. Quote, Certify, CertifyCreation and NV_Certify accept 66 bytes of qualifying data and return 0x1D5 for 67. Microsoft and swtpm agree. The [pinned fwTPM](fwtpm.md) returns 0x095 for the first parameter and 0x3D5 for the ticket. The tests verify the signatures and the attested bytes at the limit and on retry.
+
 ## First partial NV write
 
 [TestFirstPartialNVWrite](../../refsim/hash_limits_test.go) writes `55` at offset zero of a two-byte ordinary, non-orderly NV index. The simulator returned `55 00`. Microsoft, swtpm and the pinned fwTPM returned `55 FF`. [Part 1 §34.2.6.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=248) permits either fill. The test preserves that distinction.

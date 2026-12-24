@@ -181,7 +181,7 @@ func cmdGetCommandAuditDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	qualifying, err := attestExtraRead2B(c.p, maxAttestExtraData, 1)
+	qualifying, err := attestExtraRead2B(c.p, maxQualifyingData, 1)
 	if err != nil {
 		return nil, nil, err
 	}

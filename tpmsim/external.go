@@ -125,7 +125,7 @@ func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	if !wire.IsHierarchy(hier) {
+	if !wire.IsBaseHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 

@@ -67,3 +67,64 @@ func TestVerifyTicketShape(t *testing.T) {
 		t.Fatalf("inconsistent union: %v", err)
 	}
 }
+
+func TestTicketSelectors(t *testing.T) {
+	// Use a hash outside the simulator's registry to exercise the client
+	// independently of which algorithms our device can perform.
+	const alg = tpm2.TPMAlgSHA3384
+	sig := tpm2.TPMTSignature{
+		SigAlg:    tpm2.TPMAlgECDSA,
+		Signature: tpm2.NewTPMUSignature(tpm2.TPMAlgECDSA, &tpm2.TPMSSignatureECC{Hash: alg}),
+	}
+	for _, h := range []tpm2.TPMHandle{
+		tpm2.TPMRHOwner, tpm2.TPMRHEndorsement, tpm2.TPMRHPlatform,
+		tpm2.TPMRHFWOwner, tpm2.TPMRHFWEndorsement, tpm2.TPMRHFWPlatform, tpm2.TPMRHFWNull,
+		0x40010000, 0x4001ffff, 0x40020000, 0x40030000, 0x40040000, 0x4004ffff,
+	} {
+		raw := binary.BigEndian.AppendUint32([]byte{0x80, 0x27}, uint32(h))
+		raw = binary.BigEndian.AppendUint16(raw, uint16(alg))
+		raw = append(raw, 0, 1, 0x55)
+		ticket, err := Verify(reply(raw), tpm2.NamedHandle{}, make([]byte, 48), sig)
+		if err != nil {
+			t.Fatalf("Verify hierarchy %#x: %v", h, err)
+		}
+		var c capture
+		err = ticket.Authorize(&c, 0x03000000, nil, nil, tpm2.TPM2BName{})
+		if err != nil || !bytes.HasSuffix(c.request, raw) {
+			t.Errorf("Authorize lost hierarchy %#x or hash %#x: %v", h, alg, err)
+		}
+	}
+	for _, h := range []tpm2.TPMHandle{tpm2.TPMRHLockout, 0x4000013f, 0x40000144, 0x4000ffff, 0x40050000} {
+		ticket := Ticket{Hierarchy: h, Hash: alg, HMAC: []byte{1}}
+		var c capture
+		if err := ticket.Authorize(&c, 0, nil, nil, tpm2.TPM2BName{}); err != errTicket || c.request != nil {
+			t.Errorf("invalid hierarchy %#x: %v", h, err)
+		}
+	}
+}
+
+func TestRejectNonHashSelectorsBeforeSend(t *testing.T) {
+	for _, alg := range []tpm2.TPMAlgID{0, tpm2.TPMAlgNull, tpm2.TPMAlgRSA, tpm2.TPMAlgSHAKE256, 0xffff} {
+		for _, sig := range []tpm2.TPMTSignature{
+			{SigAlg: tpm2.TPMAlgRSASSA, Signature: tpm2.NewTPMUSignature(tpm2.TPMAlgRSASSA, &tpm2.TPMSSignatureRSA{Hash: alg})},
+			{SigAlg: tpm2.TPMAlgECDSA, Signature: tpm2.NewTPMUSignature(tpm2.TPMAlgECDSA, &tpm2.TPMSSignatureECC{Hash: alg})},
+		} {
+			var c capture
+			if _, err := Verify(&c, tpm2.NamedHandle{}, nil, sig); err != errSignature || c.request != nil {
+				t.Errorf("signature %#x with hash %#x: %v", sig.SigAlg, alg, err)
+			}
+		}
+		for _, ticket := range []Ticket{
+			{Hierarchy: tpm2.TPMRHOwner, Hash: alg, HMAC: []byte{1}},
+			{Hierarchy: tpm2.TPMRHNull, Hash: alg},
+		} {
+			if ticket.Hierarchy == tpm2.TPMRHNull && alg == 0 {
+				continue // Short NULL ticket, covered by TestVerifyTicketShape.
+			}
+			var c capture
+			if err := ticket.Authorize(&c, 0, nil, nil, tpm2.TPM2BName{}); err != errTicket || c.request != nil {
+				t.Errorf("ticket hierarchy %#x with hash %#x: %v", ticket.Hierarchy, alg, err)
+			}
+		}
+	}
+}

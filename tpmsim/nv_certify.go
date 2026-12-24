@@ -22,7 +22,10 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if n == nil {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 3)
 	}
-	qualifying := append([]byte(nil), c.p.TPM2B()...)
+	qualifying, err := c.p.BoundedTPM2B(maxQualifyingData, 1)
+	if err != nil {
+		return nil, nil, err
+	}
 	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err

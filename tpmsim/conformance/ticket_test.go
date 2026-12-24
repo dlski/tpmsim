@@ -91,6 +91,36 @@ func TestHashCheckTicketUse(t *testing.T) {
 	}
 }
 
+func TestSigningParameterOrder(t *testing.T) {
+	tr := openBasicPlatform(t).Transport()
+	ak := createPrimary(t, tr, tpm2.TPMRHEndorsement, akTemplate(tpm2.TPMAlgECC))
+	key := tpm2.NamedHandle{Handle: ak.ObjectHandle, Name: ak.Name}
+	h, err := (tpm2.Hash{Data: tpm2.TPM2BMaxBuffer{Buffer: []byte("data")}, HashAlg: tpm2.TPMAlgSHA256, Hierarchy: tpm2.TPMRHOwner}).Execute(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := tpm2.Sign{KeyHandle: key, Validation: h.Validation}
+	sign.Digest.Buffer = make([]byte, 65)
+	sign.Validation.Digest.Buffer = make([]byte, 65)
+	_, err = sign.Execute(tr)
+	extRequireParam(t, err, tpm2.TPMRCSize, 1)
+	sign.Digest = h.OutHash
+	_, err = sign.Execute(tr)
+	extRequireParam(t, err, tpm2.TPMRCSize, 3)
+	sign.Validation = h.Validation
+	if _, err := sign.Execute(tr); err != nil {
+		t.Fatal("retry with original ticket", err)
+	}
+
+	quote := tpm2.Quote{SignHandle: key, QualifyingData: tpm2.TPM2BData{Buffer: make([]byte, 67)}}
+	_, err = quote.Execute(tr)
+	extRequireParam(t, err, tpm2.TPMRCSize, 1)
+	quote.QualifyingData.Buffer = quote.QualifyingData.Buffer[:66]
+	if _, err := quote.Execute(tr); err != nil {
+		t.Fatal("retry at qualifying data limit", err)
+	}
+}
+
 func TestHashParameterOrder(t *testing.T) {
 	for _, tr := range []transport.TPM{newTPM(t).Transport(), openBasicPlatform(t).Transport()} {
 		h := tpm2.Hash{HashAlg: tpm2.TPMAlgSHA256, Hierarchy: tpm2.TPMRHLockout}
@@ -98,8 +128,11 @@ func TestHashParameterOrder(t *testing.T) {
 		_, err := h.Execute(tr)
 		extRequireParam(t, err, tpm2.TPMRCSize, 1)
 		h.Data.Buffer = h.Data.Buffer[:1024]
-		_, err = h.Execute(tr)
-		extRequireParam(t, err, tpm2.TPMRCValue, 3)
+		for _, hier := range []tpm2.TPMHandle{tpm2.TPMRHLockout, tpm2.TPMRHFWOwner, 0x40010000} {
+			h.Hierarchy = hier
+			_, err = h.Execute(tr)
+			extRequireParam(t, err, tpm2.TPMRCValue, 3)
+		}
 		h.Hierarchy = tpm2.TPMRHOwner
 		if _, err := h.Execute(tr); err != nil {
 			t.Fatal("retry at advertised limit", err)

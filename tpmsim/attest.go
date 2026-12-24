@@ -162,7 +162,7 @@ func cmdHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if !wire.IsHierarchy(hier) {
+	if !wire.IsBaseHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 	if err := c.endParameters(); err != nil {
@@ -190,14 +190,20 @@ func cmdSign(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if obj.Public.ObjectAttributes.X509Sign {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	digest := append([]byte(nil), c.p.TPM2B()...)
+	digest, err := c.p.BoundedTPM2B(maxDigestSize, 1)
+	if err != nil {
+		return nil, nil, err
+	}
 	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err
 	}
 	valTag := tpm2.TPMST(c.p.U16())
 	valHier := tpm2.TPMHandle(c.p.U32())
-	valDigest := append([]byte(nil), c.p.TPM2B()...)
+	valDigest, err := c.p.BoundedTPM2B(maxDigestSize, 3)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
@@ -208,7 +214,7 @@ func cmdSign(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !ok {
 		return nil, nil, wire.ParamError(tpm2.TPMRCScheme, 2)
 	}
-	if !wire.IsHierarchy(valHier) {
+	if !wire.IsBaseHierarchy(valHier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 	if len(valDigest) != 0 || obj.Public.ObjectAttributes.Restricted {
@@ -236,7 +242,10 @@ func cmdQuote(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !isSigningObject(obj.Public) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCKey, 1)
 	}
-	qualifying := append([]byte(nil), c.p.TPM2B()...)
+	qualifying, err := c.p.BoundedTPM2B(maxQualifyingData, 1)
+	if err != nil {
+		return nil, nil, err
+	}
 	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err
@@ -277,7 +286,10 @@ func cmdCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !isSigningObject(signer.Public) {
 		return nil, nil, wire.HandleError(tpm2.TPMRCKey, 2)
 	}
-	qualifying := append([]byte(nil), c.p.TPM2B()...)
+	qualifying, err := c.p.BoundedTPM2B(maxQualifyingData, 1)
+	if err != nil {
+		return nil, nil, err
+	}
 	inScheme, err := parseSigScheme(c.p, s.profile.families)
 	if err != nil {
 		return nil, nil, err

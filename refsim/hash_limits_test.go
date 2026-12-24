@@ -48,6 +48,7 @@ func TestFWTPMBoundaries(t *testing.T) {
 	checkHashInput(t, tr)
 	checkTicketHierarchy(t, tr, false)
 	checkFirstPartialWrite(t, tr, 0xff)
+	checkSigningBounds(t, tr, 0x095)
 }
 
 func checkHashInput(t *testing.T, tr transport.TPM) {

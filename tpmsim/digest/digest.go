@@ -37,6 +37,29 @@ var (
 	errTicket    = errors.New("digest: malformed verification ticket")
 )
 
+// Part 2, Table 59. A peer can issue tickets under firmware- or SVN-limited
+// hierarchies. The four SVN ranges are contiguous, from OWNER through NULL.
+func ticketHierarchy(h tpm2.TPMHandle) bool {
+	switch h {
+	case tpm2.TPMRHFWOwner, tpm2.TPMRHFWEndorsement, tpm2.TPMRHFWPlatform, tpm2.TPMRHFWNull:
+		return true
+	}
+	return wire.IsBaseHierarchy(h) || (h >= 0x40010000 && h <= 0x4004ffff)
+}
+
+// Part 2, Table 77. A signature requires a non-NULL TPMI_ALG_HASH.
+// The client only transports the selector. The peer chooses its hash support.
+func signatureHashID(alg tpm2.TPMAlgID) bool {
+	switch alg {
+	case tpm2.TPMAlgSHA1, tpm2.TPMAlgSHA256, tpm2.TPMAlgSHA384, tpm2.TPMAlgSHA512,
+		tpm2.TPMAlgSHA256192, tpm2.TPMAlgSM3256,
+		tpm2.TPMAlgSHA3256, tpm2.TPMAlgSHA3384, tpm2.TPMAlgSHA3512,
+		tpm2.TPMAlgSHAKE256192, tpm2.TPMAlgSHAKE256256, tpm2.TPMAlgSHAKE256512:
+		return true
+	}
+	return false
+}
+
 // The selector and its union must agree before the typed signature can be marshaled.
 func signatureHash(sig tpm2.TPMTSignature) (hash tpm2.TPMAlgID, err error) {
 	// A caller can pair a valid selector with a different concrete union
@@ -57,27 +80,27 @@ func signatureHash(sig tpm2.TPMTSignature) (hash tpm2.TPMAlgID, err error) {
 		rs, err = sig.Signature.RSAPSS()
 	case tpm2.TPMAlgECDSA:
 		ec, err := sig.Signature.ECDSA()
-		if err != nil || ec == nil || len(ec.SignatureR.Buffer) > 66 || len(ec.SignatureS.Buffer) > 66 {
+		if err != nil || ec == nil || !signatureHashID(ec.Hash) || len(ec.SignatureR.Buffer) > 66 || len(ec.SignatureS.Buffer) > 66 {
 			return 0, errSignature
 		}
 		return ec.Hash, nil
 	default:
 		return 0, errSignature
 	}
-	if err != nil || rs == nil || len(rs.Sig.Buffer) > 512 {
+	if err != nil || rs == nil || !signatureHashID(rs.Hash) || len(rs.Sig.Buffer) > 512 {
 		return 0, errSignature
 	}
 	return rs.Hash, nil
 }
 
 func (ticket Ticket) valid() bool {
-	if !wire.IsHierarchy(ticket.Hierarchy) || ticket.Hash == tpm2.TPMAlgNull {
+	if !ticketHierarchy(ticket.Hierarchy) {
 		return false
 	}
 	if ticket.Hierarchy == tpm2.TPMRHNull {
-		return len(ticket.HMAC) == 0
+		return len(ticket.HMAC) == 0 && (ticket.Hash == 0 || signatureHashID(ticket.Hash))
 	}
-	return ticket.Hash != 0 && len(ticket.HMAC) > 0 && len(ticket.HMAC) <= wire.MaxDigestSize
+	return signatureHashID(ticket.Hash) && len(ticket.HMAC) > 0 && len(ticket.HMAC) <= wire.MaxDigestSize
 }
 
 // Sign signs a precomputed digest. A nil session uses an empty password.
