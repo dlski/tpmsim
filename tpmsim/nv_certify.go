@@ -1,7 +1,10 @@
 package tpmsim
 
 import (
+	"crypto/mldsa"
+
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
+	"github.com/dlski/tpmsim/tpmsim/mldsa65"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -29,7 +32,7 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	sc, err := attestScheme(signer.Public, inScheme)
+	sc, err := attestScheme(signer.Public, inScheme, 2)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -63,13 +66,33 @@ func cmdNVCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		w.U16(offset)
 		w.TPM2B(contents)
 	}
+	capacity := s.responseCapacity(c)
+	if sc.signature.alg == mldsa65.Algorithm {
+		// Empty TPM2B fields retain both length prefixes. Count the two
+		// payloads without copying the statement or signing it.
+		envelope := marshalAttestation(nil, sc.signature, nil)
+		predicted := len(envelope) + len(w.Bytes()) + mldsa.MLDSA65().SignatureSize()
+		if err := checkNVCertifySize(predicted, capacity, int(size)); err != nil {
+			return nil, nil, err
+		}
+	}
 	out, err := s.signAttestation(signer, sc, w.Bytes())
 	if err != nil {
 		return nil, nil, err
 	}
-	// Attribute an oversized data selection to size when the envelope fits.
-	if capacity := s.responseCapacity(c); len(out) > capacity && len(out)-int(size) <= capacity {
-		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 3)
+	if err := checkNVCertifySize(len(out), capacity, int(size)); err != nil {
+		return nil, nil, err
 	}
 	return nil, out, nil
+}
+
+// Blame the requested range only if reducing it could make the response fit.
+func checkNVCertifySize(payload, capacity, selected int) error {
+	if payload <= capacity {
+		return nil
+	}
+	if payload-selected <= capacity {
+		return wire.ParamError(tpm2.TPMRCSize, 3)
+	}
+	return wire.Errorf(tpm2.TPMRCSize, "tpmsim: NV certification exceeds response capacity")
 }

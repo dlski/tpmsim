@@ -10,10 +10,28 @@ The [client package](../../tpmsim/digest/digest.go) supplies the v185 fields alo
 
 1. Read the current policy digest. Append the policy reference. Compute the digest with the **signing scheme hash**. For a restricted key, use Hash or SequenceComplete on this TPM and keep the returned hash-check ticket. A generated-value prefix suppresses that ticket.
 2. Call `digest.Sign`. SignDigest authorizes the key. It checks the fixed scheme, empty context, digest size and hash-check ticket before signing. An unrestricted key accepts a nil ticket. The command signs the supplied digest directly. The first parameter is the empty context, so TPM first-parameter encryption cannot hide the digest.
-3. Call `digest.Verify`. VerifyDigestSignature also accepts a public-only key. It checks that both the signature algorithm and hash agree with the key. It returns a TPM_ST_DIGEST_VERIFIED ticket with the signing hash in its metadata. A NULL hierarchy produces an empty HMAC and grants no policy authority.
+3. Call `digest.Verify`. VerifyDigestSignature also accepts a public-only key. It checks that both the signature algorithm and hash agree with the key. A non-NULL TPM_ST_DIGEST_VERIFIED ticket carries the signing hash and an HMAC from the key hierarchy. A NULL ticket grants no policy authority.
 4. Call `ticket.Authorize` on the issuing TPM. [PolicyAuthorize](../../tpmsim/external.go) checks the current policy and recomputes the signed digest with the ticket hash. The hierarchy HMAC covers the tag, digest, signing key Name and hash identifier in that order. Only after these checks does a real policy session replace its policy digest. A trial session checks structure and computes the resulting policy without authenticating it.
 
-[Part 2 §§10.6.4–10.6.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=145) defines the ticket layout. Legacy VerifySignature tickets have no hash metadata. For those tickets PolicyAuthorize still uses the Name algorithm. Hash-check tickets use the simulator's existing [device-local encoding](../../tpmsim/sign.go) for both signing commands. Keep all tickets on the issuing device.
+[Part 2 §§10.6.4–10.6.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=145) defines the ticket layout. Legacy VerifySignature tickets have no hash metadata. For those tickets PolicyAuthorize still uses the Name algorithm. Hash-check tickets use the simulator's existing [device-local encoding](../../tpmsim/tickets.go) for both signing commands. Keep all tickets on the issuing device.
+
+## Reading a ticket
+
+[Part 2 §10.6.5](https://trustedcomputinggroup.org/wp-content/uploads/Trusted-Platform-Module-2.0-Library-Part-2-Structures_Version-185_pub.pdf#page=146) describes a NULL tuple alongside tag-selected metadata. The simulator emits the short form seen on the [pinned peer](../conformance/fwtpm.md). The client and PolicyAuthorize read both NULL encodings, with exactly one ticket at the end of the parameter area.
+
+| Encoding after the digest ticket tag | Client view | Real policy |
+|---|---|---|
+| NULL hierarchy, empty TPM2B (8 bytes including tag) | `Ticket.Hash == 0` means the field was absent | Refused |
+| NULL hierarchy, hash, empty TPM2B (10 bytes including tag) | Retains the received hash for earlier callers | Refused |
+| Issuing hierarchy, hash, nonempty TPM2B | Hash must match the signature | Requires an enabled issuer, matching policy and valid ticket |
+
+`Ticket.Authorize` preserves the received encoding. A caller that needs the algorithm for a short NULL ticket can read it from the signature. The [client tests](../../tpmsim/digest/digest_test.go) check the exact bytes, inconsistent Go signature unions and malformed replies. Trial sessions still parse the fields before computing a policy.
+
+## Where the decisions live
+
+- [Hash and Sign](../../tpmsim/attest.go) and [SequenceComplete](../../tpmsim/sequences.go) keep their command-specific parameter order. Sign can select a scheme. [SignDigest](../../tpmsim/digest.go) requires one fixed by the key. Both check restricted signing tickets against their issuer, which can differ from the key hierarchy.
+- [Ticket verification](../../tpmsim/tickets.go) checks the current hierarchy state and uses the device proof for that hierarchy. Legacy verified tickets use the Name algorithm. Digest tickets bind the signing hash. Disabling an issuer prevents use until it is enabled again. See the [peer difference](../conformance/README.md#ticket-issuers).
+- [PolicyAuthorize](../../tpmsim/external.go) owns the trial decision, refusal code and policy update. The proof lookup is also used for [saved contexts](../../tpmsim/context_blob.go). Context binding, persistent proof lifetimes and the image format are unchanged. Creation and policy tickets for the NULL hierarchy use a random proof that lasts until reset and never enters an image. [TestNullHierarchyTicketIssuer](../../tpmsim/conformance/ticket_test.go) checks that another device refuses them. [TestDigestTicketLifetime](../../tpmsim/conformance/ticket_test.go) checks the owner hash-check ticket and endorsement verification ticket after restore. Clear preserves the endorsement primary identity but rotates both proofs. Old tickets then fail, and fresh ones work on the same policy session.
 
 ## Evidence
 
@@ -26,6 +44,11 @@ The [pinned fwTPM run](../conformance/fwtpm.md) also executes [TestFWTPMDigest](
 | Missing restricted-key ticket | 0x3E0 | 0x0A0 |
 | Changed digest at verification | 0x3DB | 0x09B |
 | Ticket hierarchy and metadata | Endorsement, SHA-256 | Endorsement, SHA-256 |
-| Ticket HMAC size | 64 bytes | 32 bytes |
+| Non-NULL ticket HMAC size | 64 bytes | 32 bytes |
+| External ECDSA key in NULL hierarchy | 8-byte ticket | 8-byte ticket |
+| Real PolicyAuthorize with NULL ticket | 0x126 (POLICY) | 0x0A0 (TICKET) |
+| Trial PolicyAuthorize with NULL ticket | Expected digest | Expected digest |
 
-The two refusal reasons agree. tpmsim identifies parameter 3 in each case. The peer omits the selector. The HMAC length reflects each engine's context integrity hash. This comparison does not establish peer coverage for PSS or for distinct signing and Name hashes.
+For a missing ticket and a changed digest, both engines give the same base reason. tpmsim identifies parameter 3 in each case. The peer omits the selector. For a NULL ticket, both leave the real session unchanged but give different reasons. The HMAC length reflects each engine's context integrity hash. PSS and distinct signing and Name hashes have local coverage only.
+
+The [external consumer](../../tools/testdata/consumer_test.go) uses an owner hash-check ticket with an endorsement signer. The [audit test](../../tpmaudit/digest_test.go) follows failed commands through successful retries and checks that command references and error positions survive projection while the message, digest, signature and ticket HMACs stay out of the viewer.

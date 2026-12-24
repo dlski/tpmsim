@@ -2,7 +2,7 @@
 
 The [comparison](../../refsim/fwtpm_test.go) sends TPM commands to a fresh tpmsim instance with `WithMLKEM().WithMLDSA()` and to wolfTPM's fwTPM. Each creates its own keys and sessions. The [cross-engine exchange](../../refsim/fwtpm_pqc_test.go) moves only public keys and ciphertext between engines and compares the resulting secrets in memory. The harness checks attestation signatures using Go's ML-DSA verifier outside both engines. Its evidence applies to these software configurations. Hardware and certificate issuance by a manufacturer remain untested.
 
-The same target starts a separate pair of devices for [SignDigest, VerifyDigestSignature and PolicyAuthorize](../architecture/digest.md#evidence). The inventories below describe the PQC comparison.
+The same target starts a separate pair of devices for [SignDigest, VerifyDigestSignature and PolicyAuthorize](../architecture/digest.md#evidence). [TestFWTPMBoundaries](../../refsim/hash_limits_test.go) also checks the advertised Hash limit, ticket use with a disabled issuer and the first partial NV write. See [outcomes and classification](README.md#ticket-issuers). The inventories below describe the PQC comparison.
 
 ## Reproduce
 
@@ -35,6 +35,8 @@ prefix="$work/local"
 export TPMSIM_FWTPM="$work/wolfTPM/src/fwtpm/fwtpm_server"
 GOWORK=off make test-fwtpm
 ```
+
+Each cross-engine direction creates and releases its own recipient key and loaded public key. To reproduce a single direction with the same environment, run `GOWORK=off go -C refsim test -count=1 -v -run '^TestFWTPM$/^tpmsim-to-wolfTPM$' .` or change the subtest to `wolfTPM-to-tpmsim`.
 
 The test starts the supplied binary in a private temporary directory with distinct ephemeral command and platform ports. The [pinned server](https://github.com/wolfSSL/wolfTPM/blob/49b4e570fcb69bdb774c70e5747e694cb22409d2/src/fwtpm/fwtpm_io.c) binds loopback and accepts raw TPM frames on its command socket. Each test terminates its own child process. The target requires a working executable. Ordinary Go tests skip this comparison when the variable is absent.
 

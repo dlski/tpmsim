@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	digestcmd "github.com/dlski/tpmsim/tpmsim/digest"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
@@ -347,7 +346,7 @@ var commands = map[tpm2.TPMCC]command{
 		run:        cmdVerifySignature,
 	},
 	// §20.4
-	digestcmd.CCVerifyDigestSignature: {
+	wire.CCVerifyDigestSignature: {
 		name: "TPM2_VerifyDigestSignature", platform: true, digestCommands: true,
 		handles:    1,
 		protection: decryptParam,
@@ -361,7 +360,7 @@ var commands = map[tpm2.TPMCC]command{
 		run:        cmdSign,
 	},
 	// §20.7
-	digestcmd.CCSignDigest: {
+	wire.CCSignDigest: {
 		name: "TPM2_SignDigest", platform: true, digestCommands: true,
 		handles: 1, auth: []int{0},
 		protection: decryptParam,

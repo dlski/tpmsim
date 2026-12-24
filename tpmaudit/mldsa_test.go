@@ -105,25 +105,26 @@ func TestMLDSARefusalAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(where string, body []byte) {
-		t.Helper()
-		for _, marker := range [][]byte{secret, wrong, data, nonce} {
-			for _, value := range []string{string(marker), hex.EncodeToString(marker), strings.ToUpper(hex.EncodeToString(marker)), base64.StdEncoding.EncodeToString(marker)} {
-				if bytes.Contains(body, []byte(value)) {
-					t.Fatalf("private marker in %s", where)
-				}
-			}
-		}
-	}
-	check("snapshot and trace", raw)
+	requireRedacted(t, "snapshot and trace", raw, secret, wrong, data, nonce)
 	for _, path := range []string{"/audit/capture", "/supervisor", "/commands", "/keys", "/registers"} {
 		res := serve(t, h, "GET", path)
 		if res.Code != 200 {
 			t.Fatalf("%s returned %d", path, res.Code)
 		}
-		check(path, res.Body.Bytes())
+		requireRedacted(t, path, res.Body.Bytes(), secret, wrong, data, nonce)
 		if path == "/supervisor" {
 			requireContains(t, path, res.Body.String(), "Parameter 3 (size)", "session 2")
+		}
+	}
+}
+
+func requireRedacted(t *testing.T, where string, body []byte, markers ...[]byte) {
+	t.Helper()
+	for _, marker := range markers {
+		for _, value := range []string{string(marker), hex.EncodeToString(marker), strings.ToUpper(hex.EncodeToString(marker)), base64.StdEncoding.EncodeToString(marker)} {
+			if bytes.Contains(body, []byte(value)) {
+				t.Fatalf("private marker in %s", where)
+			}
 		}
 	}
 }

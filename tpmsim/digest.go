@@ -1,45 +1,46 @@
 package tpmsim
 
 import (
-	"crypto/hmac"
-
-	digestcmd "github.com/dlski/tpmsim/tpmsim/digest"
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/dlski/tpmsim/tpmsim/mldsa65"
 	"github.com/google/go-tpm/tpm2"
 )
 
-// Both v185 digest commands take their scheme exclusively from the key.
-// RSA and ECDSA use an empty TPM2B_SIGNATURE_CTX (Part 2 §11.3.8).
-func readDigestInput(r *wire.Reader, pub *tpm2.TPMTPublic) (signScheme, []byte, error) {
+// The v185 digest commands take their signing scheme exclusively from the key.
+func fixedDigestScheme(pub *tpm2.TPMTPublic) (signScheme, error) {
 	if !isSigningObject(pub) {
-		return signScheme{}, nil, wire.HandleError(tpm2.TPMRCKey, 1)
+		return signScheme{}, wire.HandleError(tpm2.TPMRCKey, 1)
 	}
 	if pub.Type == mldsa65.Algorithm {
-		return signScheme{}, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
+		return signScheme{}, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	alg, hash := keyScheme(pub)
+	alg, hash, _ := asymScheme(pub)
 	switch alg {
 	case tpm2.TPMAlgRSASSA, tpm2.TPMAlgRSAPSS, tpm2.TPMAlgECDSA:
 	default:
-		return signScheme{}, nil, wire.HandleError(tpm2.TPMRCScheme, 1)
+		return signScheme{}, wire.HandleError(tpm2.TPMRCScheme, 1)
 	}
-	h, ok := tpmalg.LookupHash(hash)
-	if !ok {
-		return signScheme{}, nil, wire.HandleError(tpm2.TPMRCScheme, 1)
+	if tpmalg.DigestSize(hash) == 0 {
+		return signScheme{}, wire.HandleError(tpm2.TPMRCScheme, 1)
 	}
+	return signScheme{alg: alg, hash: hash}, nil
+}
+
+// RSA and ECDSA use an empty TPM2B_SIGNATURE_CTX (Part 2 §11.3.8).
+func readDigestInput(r *wire.Reader, scheme signScheme) ([]byte, error) {
+	size := tpmalg.DigestSize(scheme.hash)
 	if _, err := r.BoundedTPM2B(0, 1); err != nil {
-		return signScheme{}, nil, err
+		return nil, err
 	}
-	sum, err := r.BoundedTPM2B(h.Size(), 2)
+	sum, err := r.BoundedTPM2B(size, 2)
 	if err != nil {
-		return signScheme{}, nil, err
+		return nil, err
 	}
-	if len(sum) != h.Size() {
-		return signScheme{}, nil, wire.ParamError(tpm2.TPMRCSize, 2)
+	if len(sum) != size {
+		return nil, wire.ParamError(tpm2.TPMRCSize, 2)
 	}
-	return signScheme{alg: alg, hash: hash}, sum, nil
+	return sum, nil
 }
 
 // cmdVerifyDigestSignature implements TPM2_VerifyDigestSignature (Part 3 §20.4).
@@ -48,7 +49,11 @@ func cmdVerifyDigestSignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	sc, sum, err := readDigestInput(c.p, obj.Public)
+	sc, err := fixedDigestScheme(obj.Public)
+	if err != nil {
+		return nil, nil, err
+	}
+	sum, err := readDigestInput(c.p, sc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -71,12 +76,14 @@ func cmdVerifyDigestSignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if hier == tpm2.TPMRHNull || obj.Public.NameAlg == tpm2.TPMAlgNull {
 		hier = tpm2.TPMRHNull
 	} else {
-		mac = s.verifiedTicket(digestcmd.STDigestVerified, hier, sum, obj.Name, sc.hash)
+		mac = s.verificationMAC(wire.STDigestVerified, hier, sum, obj.Name, sc.hash)
 	}
 	var w wire.Writer
-	w.U16(uint16(digestcmd.STDigestVerified))
+	w.U16(uint16(wire.STDigestVerified))
 	w.U32(uint32(hier))
-	w.U16(uint16(sc.hash))
+	if hier != tpm2.TPMRHNull {
+		w.U16(uint16(sc.hash))
+	}
 	w.TPM2B(mac)
 	return nil, w.Bytes(), nil
 }
@@ -90,7 +97,11 @@ func cmdSignDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if obj.Public.ObjectAttributes.X509Sign {
 		return nil, nil, wire.HandleError(tpm2.TPMRCAttributes, 1)
 	}
-	sc, sum, err := readDigestInput(c.p, obj.Public)
+	sc, err := fixedDigestScheme(obj.Public)
+	if err != nil {
+		return nil, nil, err
+	}
+	sum, err := readDigestInput(c.p, sc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,11 +117,11 @@ func cmdSignDigest(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if tag != tpm2.TPMSTHashCheck {
 		return nil, nil, wire.ParamError(tpm2.TPMRCTag, 3)
 	}
-	if !isExternalHierarchy(hier) {
+	if !wire.IsHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 	if obj.Public.ObjectAttributes.Restricted || len(mac) != 0 {
-		if hier == tpm2.TPMRHNull || !hmac.Equal(mac, s.hashCheckTicket(hier, sc.hash, sum)) {
+		if !s.validHashCheck(hier, sc.hash, sum, mac) {
 			return nil, nil, wire.ParamError(tpm2.TPMRCTicket, 3)
 		}
 	}

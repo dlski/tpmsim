@@ -1,7 +1,7 @@
 package tpmsim
 
 import (
-	"bytes"
+	"crypto/hmac"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
@@ -95,9 +95,7 @@ func attestExtraReadCreationTicket(r *wire.Reader) (tpm2.TPMTTKCreation, error) 
 		return tk, wire.ParamError(tpm2.TPMRCInsufficient, 4)
 	}
 	h := tpm2.TPMHandle(r.U32())
-	switch h {
-	case tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHEndorsement, tpm2.TPMRHNull:
-	default:
+	if !wire.IsHierarchy(h) {
 		return tk, wire.ParamError(tpm2.TPMRCValue, 4)
 	}
 	tk.Hierarchy = tpm2.TPMIRHHierarchy(h)
@@ -141,11 +139,8 @@ func attestExtraResolveScheme(signer *object, in tpm2.TPMTSigScheme, param int) 
 	if signer == nil {
 		return attestationScheme{signature: signScheme{alg: tpm2.TPMAlgNull}}, nil
 	}
-	sc, err := attestScheme(signer.Public, in)
+	sc, err := attestScheme(signer.Public, in, param)
 	if err != nil {
-		if re, ok := err.(*wire.Error); ok && re.Code == wire.Format1(tpm2.TPMRCScheme, 1, 2) {
-			return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, param)
-		}
 		return attestationScheme{}, err
 	}
 	if _, ok := tpmalg.LookupHash(sc.dataHash); !ok {
@@ -205,7 +200,8 @@ func cmdCertifyCreation(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if !bytes.Equal(s.creationTicket(ticket.Hierarchy, certified.Name, creationHash), ticket.Digest.Buffer) {
+	want := s.creationMAC(ticket.Hierarchy, certified.Name, creationHash)
+	if !s.startup.hier.enabled(ticket.Hierarchy) || !hmac.Equal(want, ticket.Digest.Buffer) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCTicket, 4)
 	}
 	var w wire.Writer

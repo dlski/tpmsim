@@ -9,9 +9,6 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// TPM2B_MAX_BUFFER capacity for sequence commands.
-const maxSequenceBuffer = 1024
-
 // sequenceState is the streaming state of a hash or event sequence object.
 // Authorization lives in object.Auth; input bytes are only ever fed into the
 // streaming hash states, never retained.
@@ -123,7 +120,7 @@ func cmdHashSequenceStart(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 
 // cmdSequenceUpdate implements TPM2_SequenceUpdate (Part 3 §17.7).
 func cmdSequenceUpdate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxInputBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,7 +148,7 @@ func cmdSequenceUpdate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // cmdSequenceComplete implements TPM2_SequenceComplete (Part 3 §17.8).
 // Event sequences require EventSequenceComplete.
 func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxInputBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -159,9 +156,7 @@ func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	switch hierarchy {
-	case tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHEndorsement, tpm2.TPMRHNull:
-	default:
+	if !wire.IsHierarchy(hierarchy) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 2)
 	}
 	if err := c.endParameters(); err != nil {
@@ -195,14 +190,10 @@ func cmdSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 
 	var w wire.Writer
 	w.TPM2B(digest)
-	w.U16(uint16(tpm2.TPMSTHashCheck))
 	if !issueTicket {
-		w.U32(uint32(tpm2.TPMRHNull))
-		w.TPM2B(nil)
-	} else {
-		w.U32(uint32(hierarchy))
-		w.TPM2B(s.hashCheckTicket(hierarchy, seq.alg, digest))
+		hierarchy = tpm2.TPMRHNull
 	}
+	s.writeHashCheck(&w, hierarchy, seq.alg, digest)
 	s.flushSequence(obj)
 	return nil, w.Bytes(), nil
 }
@@ -215,7 +206,7 @@ func cmdEventSequenceComplete(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if pcr != tpm2.TPMRHNull && pcr > pcrCount-1 {
 		return nil, nil, wire.HandleError(tpm2.TPMRCHandle, 1)
 	}
-	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxInputBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}

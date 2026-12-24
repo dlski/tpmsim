@@ -18,8 +18,7 @@ type hierarchySeeds struct {
 	Platform    []byte
 }
 
-// hierarchyProofs holds the secret each hierarchy uses to sign hashcheck and
-// creation tickets.
+// hierarchyProofs binds tickets and saved contexts to their issuing hierarchy.
 type hierarchyProofs struct {
 	Endorsement []byte
 	Owner       []byte
@@ -168,6 +167,7 @@ type startupState struct {
 	sessionMS          uint64 // monotonic session time across restarts and resumes
 	policyOriginMS     uint64 // session time at the most recent Startup(CLEAR)
 	nullSeed           []byte
+	nullProof          [64]byte // keys NULL-hierarchy tickets until reset, never imaged
 	objects            objectSlots
 	sessions           sessionSlots
 	pcr                pcrState

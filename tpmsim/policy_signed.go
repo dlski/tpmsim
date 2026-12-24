@@ -109,7 +109,7 @@ func parsePolicySignedSignature(r *wire.Reader) (parsedExternalSignature, error)
 // authTicket takes raw buffers without TPM2B lengths. Timed tickets bind the
 // epoch and, for expiry on reset, the reset count.
 func (s *TPM) authTicket(tag tpm2.TPMST, hier tpm2.TPMHandle, timeout uint64, expiresOnReset bool, cpHashA, policyRef, authName []byte) []byte {
-	mac := hmac.New(sha512.New, s.hierarchyProof(hier))
+	mac := hmac.New(sha512.New, s.ticketProof(hier))
 	var two [2]byte
 	binary.BigEndian.PutUint16(two[:], uint16(tag))
 	mac.Write(two[:])
@@ -273,7 +273,7 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Err() != nil {
 		return nil, nil, c.p.Err()
 	}
-	if !isExternalHierarchy(hier) {
+	if !wire.IsHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 5)
 	}
 	ticketDigest, err := c.p.BoundedTPM2B(maxDigestSize, 5)
@@ -301,7 +301,7 @@ func cmdPolicyTicket(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	want := s.authTicket(tag, hier, authTimeout, expiresOnReset, cpHashA, policyRef, authName)
-	if !bytes.Equal(want, ticketDigest) {
+	if !s.startup.hier.enabled(hier) || !hmac.Equal(want, ticketDigest) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCTicket, 5)
 	}
 

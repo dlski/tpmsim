@@ -147,7 +147,7 @@ func TestNVCertifyResponseBoundary(t *testing.T) {
 func TestAttestationSignsStatementWithSignatureHash(t *testing.T) {
 	s := nvCertTestOpen(t, true, "attestation-message")
 	ak := nvCertTestCreatePrimary(t, s, nvCertTestAKTemplate(tpm2.TPMAlgECC))
-	sc, err := attestScheme(ak.Public, tpm2.TPMTSigScheme{Scheme: tpm2.TPMAlgNull})
+	sc, err := attestScheme(ak.Public, tpm2.TPMTSigScheme{Scheme: tpm2.TPMAlgNull}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

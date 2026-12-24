@@ -148,6 +148,11 @@ func TestDigestPolicyAuthorize(t *testing.T) {
 	if err := ticket.Authorize(tr, ps, approved, []byte("changed"), key.Name); err != tpm2.TPMRCPolicy {
 		t.Fatalf("changed ref: %v", err)
 	}
+	setOwnerEnabled(t, tr, false)
+	if err := ticket.Authorize(tr, ps, approved, ref, key.Name); err != tpm2.TPMRCPolicy {
+		t.Fatalf("disabled ticket issuer: %v", err)
+	}
+	setOwnerEnabled(t, tr, true)
 	if !bytes.Equal(policyDigest(t, tr, ps), approved) {
 		t.Fatal("invalid ticket changed policy")
 	}
@@ -180,12 +185,31 @@ func TestDigestKeyBoundaries(t *testing.T) {
 	_, err = digest.Verify(tr, key, sum[:], wrong)
 	extRequireParam(t, err, tpm2.TPMRCScheme, 3)
 	ticket, err := digest.Verify(tr, key, sum[:], sig)
-	if err != nil || ticket.Hierarchy != tpm2.TPMRHNull || len(ticket.HMAC) != 0 {
+	if err != nil || ticket.Hierarchy != tpm2.TPMRHNull || ticket.Hash != 0 || len(ticket.HMAC) != 0 {
 		t.Fatalf("NULL ticket: %v", err)
 	}
 	ps := startPolicySession(t, tr, tpm2.TPMSEPolicy)
-	if err := ticket.Authorize(tr, ps, policyDigest(t, tr, ps), nil, key.Name); err != tpm2.TPMRCPolicy {
-		t.Fatalf("NULL ticket granted authority: %v", err)
+	approved := policyDigest(t, tr, ps)
+	trial := startPolicySession(t, tr, tpm2.TPMSETrial)
+	// PolicyAuthorize parses the ticket even in a trial. A short NULL has
+	// no metadata. Its last two bytes encode an empty HMAC.
+	short := extPolicyAuthorizeParams(approved, nil, key.Name.Buffer, digest.STDigestVerified, tpm2.TPMRHNull, nil)
+	missing := extPolicyAuthorizeParams(approved, nil, key.Name.Buffer, digest.STDigestVerified, tpm2.TPMRHOwner, nil)
+	for _, params := range [][]byte{append(bytes.Clone(short), 0), append(bytes.Clone(short), 0, 0), missing} {
+		if rc := rawPolicyRC(t, tr, tpm2.TPMCCPolicyAuthorize, trial, params); rc != extParamRC(tpm2.TPMRCHash, 4) {
+			t.Fatalf("bad digest metadata: %#x", rc)
+		}
+		if !bytes.Equal(policyDigest(t, tr, trial), approved) {
+			t.Fatal("malformed ticket changed trial policy")
+		}
+	}
+	for _, form := range []digest.Ticket{ticket, {Hierarchy: tpm2.TPMRHNull, Hash: tpm2.TPMAlgSHA256}} {
+		if err := form.Authorize(tr, ps, approved, nil, key.Name); err != tpm2.TPMRCPolicy || !bytes.Equal(approved, policyDigest(t, tr, ps)) {
+			t.Fatalf("real session: %v", err)
+		}
+		if err := form.Authorize(tr, trial, approved, nil, key.Name); err != nil || !bytes.Equal(policyDigest(t, tr, trial), extAuthorizerDigest(key.Name.Buffer, nil)) {
+			t.Fatalf("trial calculation: %v", err)
+		}
 	}
 	_, err = digest.Verify(tr, load(tpm2.TPMAlgNull), sum[:], sig)
 	extRequireHandle(t, err, tpm2.TPMRCScheme, 1)

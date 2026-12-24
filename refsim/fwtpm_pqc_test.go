@@ -13,7 +13,9 @@ import (
 )
 
 func (e *pqcEngine) exchange(t *testing.T, recipient *pqcEngine) {
-	pub, err := (tpm2.ReadPublic{ObjectHandle: recipient.kem.Handle}).Execute(recipient.tr)
+	kem, _ := recipient.primary(t, tpm2.TPMRHEndorsement, mlkem768.Template().TPM2B(), []byte{0, 0xa0, 0, 0x10, 0, 2})
+	defer flushPeerKey(t, recipient, kem.Handle)
+	pub, err := (tpm2.ReadPublic{ObjectHandle: kem.Handle}).Execute(recipient.tr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +23,7 @@ func (e *pqcEngine) exchange(t *testing.T, recipient *pqcEngine) {
 	if err != nil {
 		t.Fatal("LoadExternal", err)
 	}
+	defer flushPeerKey(t, e, loaded.ObjectHandle)
 	if !bytes.Equal(loaded.Name.Buffer, pub.Name.Buffer) {
 		t.Fatal("recipient Name changed")
 	}
@@ -29,9 +32,16 @@ func (e *pqcEngine) exchange(t *testing.T, recipient *pqcEngine) {
 	if err != nil {
 		t.Fatal("Encapsulate", err)
 	}
-	got, err := mlkem768.Decapsulate(recipient.tr, recipient.kem, nil, ct)
+	got, err := mlkem768.Decapsulate(recipient.tr, kem, nil, ct)
 	if err != nil || !bytes.Equal(got, secret) {
 		t.Fatal("Decapsulate mismatch", err)
+	}
+}
+
+func flushPeerKey(t *testing.T, e *pqcEngine, handle tpm2.TPMHandle) {
+	t.Helper()
+	if _, err := (tpm2.FlushContext{FlushHandle: handle}).Execute(e.tr); err != nil {
+		t.Error("FlushContext", err)
 	}
 }
 

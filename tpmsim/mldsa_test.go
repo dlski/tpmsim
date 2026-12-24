@@ -45,7 +45,19 @@ func TestMLDSAAttestations(t *testing.T) {
 	n := nvCertTestDefine(t, s, idx, tpm2.TPMANV{OwnerRead: true, OwnerWrite: true, NoDA: true}, 1024, data)
 	nvHandles := []tpm2.TPMHandle{k, tpm2.TPMRHOwner, idx}
 	nv := func(size uint16) []byte { return nvCertTestParams(challenge, tpm2.TPMAlgNull, 0, size, 0) }
+	// A missing signing key distinguishes a call to signMessage from a
+	// size refusal. An in-range request must still reach the signing boundary.
+	signer := s.lookupObject(k)
+	private := signer.Priv
+	signer.Priv = nil
+	if r := commandAuditCall(t, s, tpm2.TPMCCNVCertify, nvHandles, 2, nv(1)); r.rc != uint32(tpm2.TPMRCKey) {
+		t.Fatalf("signing control rc=%#x", r.rc)
+	}
+	if r := commandAuditCall(t, s, tpm2.TPMCCNVCertify, nvHandles, 2, nv(1025)); r.rc != uint32(tpm2.TPMRCNVRange) {
+		t.Fatalf("range must precede capacity rc=%#x", r.rc)
+	}
 	over := commandAuditCall(t, s, tpm2.TPMCCNVCertify, nvHandles, 2, nv(1024))
+	signer.Priv = private
 	if over.rc != 0x3d5 {
 		t.Fatalf("oversized NV certification rc=%#x", over.rc)
 	}
@@ -141,6 +153,15 @@ func TestMLDSARefusals(t *testing.T) {
 	badScheme := []byte{0, 0, 0, 0x18, 0, 0x0b, 0, 0, 0, 0}
 	if r := commandAuditCall(t, s, tpm2.TPMCCQuote, []tpm2.TPMHandle{h}, 1, badScheme); r.rc != 0x2d2 {
 		t.Fatalf("wrong scheme rc=%#x", r.rc)
+	}
+	var creation wire.Writer
+	creation.TPM2B(nil)
+	creation.TPM2B(ak.CreationHash.Buffer)
+	creation.U16(uint16(tpm2.TPMAlgECDSA))
+	creation.U16(uint16(tpm2.TPMAlgSHA256))
+	creation.Raw(tpm2.Marshal(ak.CreationTicket))
+	if got := commandAuditCall(t, s, tpm2.TPMCCCertifyCreation, []tpm2.TPMHandle{h, h}, 1, creation.Bytes()); got.rc != 0x3d2 {
+		t.Fatalf("CertifyCreation scheme at parameter 3: %#x", got.rc)
 	}
 	_, err = (tpm2.Sign{KeyHandle: key, Digest: tpm2.TPM2BDigest{Buffer: make([]byte, 48)}, Validation: tpm2.TPMTTKHashCheck{Tag: tpm2.TPMSTHashCheck, Hierarchy: tpm2.TPMRHNull}}).Execute(tr)
 	if err != tpm2.TPMRC(0x2d2) {

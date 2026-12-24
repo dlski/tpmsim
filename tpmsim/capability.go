@@ -303,7 +303,7 @@ func (s *TPM) tpmProperties() []tpmProperty {
 		{0x10a, 1},
 		{0x10b, uint32(s.cfg.vendor.FirmwareVersion >> 32)},
 		{0x10c, uint32(s.cfg.vendor.FirmwareVersion)},
-		{0x10d, 1024}, // TPM_PT_INPUT_BUFFER
+		{0x10d, maxInputBuffer}, // TPM_PT_INPUT_BUFFER
 		{0x10e, 3},
 		{0x10f, 2},
 		{0x110, 3},

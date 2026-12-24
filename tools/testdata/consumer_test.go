@@ -11,6 +11,7 @@ import (
 
 	"github.com/dlski/tpmsim/tpmaudit"
 	"github.com/dlski/tpmsim/tpmsim"
+	"github.com/dlski/tpmsim/tpmsim/digest"
 	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/dlski/tpmsim/tpmsim/mldsa65"
 	"github.com/google/go-tpm/tpm2"
@@ -46,6 +47,44 @@ func TestConsumer(t *testing.T) {
 		if response.Code != http.StatusOK || response.Body.Len() == 0 {
 			t.Errorf("GET %s returned %d and %d bytes", path, response.Code, response.Body.Len())
 		}
+	}
+}
+
+func TestDigestConsumer(t *testing.T) {
+	d, err := tpmsim.NewBuilder().WithDigestCommands().Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	tr := d.Transport()
+	pub := tpm2.TPMTPublic{
+		Type: tpm2.TPMAlgECC, NameAlg: tpm2.TPMAlgSHA256,
+		ObjectAttributes: tpm2.TPMAObject{FixedTPM: true, FixedParent: true, SensitiveDataOrigin: true, UserWithAuth: true, Restricted: true, SignEncrypt: true},
+		Parameters: tpm2.NewTPMUPublicParms(tpm2.TPMAlgECC, &tpm2.TPMSECCParms{
+			CurveID: tpm2.TPMECCNistP256,
+			Scheme:  tpm2.TPMTECCScheme{Scheme: tpm2.TPMAlgECDSA, Details: tpm2.NewTPMUAsymScheme(tpm2.TPMAlgECDSA, &tpm2.TPMSSigSchemeECDSA{HashAlg: tpm2.TPMAlgSHA256})},
+		}),
+		Unique: tpm2.NewTPMUPublicID(tpm2.TPMAlgECC, &tpm2.TPMSECCPoint{}),
+	}
+	ak, err := (tpm2.CreatePrimary{PrimaryHandle: tpm2.TPMRHEndorsement, InPublic: tpm2.New2B(pub)}).Execute(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := tpm2.NamedHandle{Handle: ak.ObjectHandle, Name: ak.Name}
+	h, err := (tpm2.Hash{Data: tpm2.TPM2BMaxBuffer{Buffer: []byte("consumer")}, HashAlg: tpm2.TPMAlgSHA256, Hierarchy: tpm2.TPMRHOwner}).Execute(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := digest.Sign(tr, key, nil, h.OutHash.Buffer, &h.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := digest.Verify(tr, key, h.OutHash.Buffer, *sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ticket.Hierarchy != tpm2.TPMRHEndorsement || ticket.Hash != tpm2.TPMAlgSHA256 || len(ticket.HMAC) == 0 {
+		t.Fatal("expected verification ticket from the key hierarchy")
 	}
 }
 

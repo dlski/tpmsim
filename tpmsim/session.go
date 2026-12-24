@@ -20,19 +20,6 @@ type entity struct {
 	name            []byte
 }
 
-// hierarchyProof returns the ticket-signing secret of a hierarchy handle.
-func (s *TPM) hierarchyProof(h tpm2.TPMHandle) []byte {
-	switch h {
-	case tpm2.TPMRHEndorsement:
-		return s.device.proofs.Endorsement
-	case tpm2.TPMRHOwner:
-		return s.device.proofs.Owner
-	case tpm2.TPMRHPlatform:
-		return s.device.proofs.Platform
-	}
-	return nil
-}
-
 // handleName returns the 4-byte name of a permanent handle.
 func handleName(h tpm2.TPMHandle) []byte {
 	b := make([]byte, 4)
@@ -122,18 +109,6 @@ func (sess *session) responseHMAC(cc tpm2.TPMCC, params, nonceNew, nonceOld []by
 	mac.Write(nonceOld)
 	mac.Write([]byte{attrs})
 	return mac.Sum(nil)
-}
-
-// policySecretDigest applies TPM2_PolicySecret to a policy digest, using the
-// session's own hash algorithm:
-//
-//	state = H(state ‖ TPM_CC_PolicySecret ‖ authName)
-//	state = H(state ‖ policyRef)
-func policySecretDigest(alg tpm2.TPMAlgID, state, authName, policyRef []byte) []byte {
-	cc := make([]byte, 4)
-	binary.BigEndian.PutUint32(cc, uint32(tpm2.TPMCCPolicySecret))
-	s1 := tpmalg.Digest(alg, concat(state, cc, authName))
-	return tpmalg.Digest(alg, concat(s1, policyRef))
 }
 
 func concat(parts ...[]byte) []byte {

@@ -2,6 +2,9 @@ package refsim
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"os"
 	"testing"
@@ -27,6 +30,7 @@ func TestFWTPMDigest(t *testing.T) {
 }
 
 func checkDigestPeer(t *testing.T, tr transport.TPM, wolf bool) {
+	checkNullDigestPeer(t, tr, wolf)
 	wantMissing, wantMismatch, wantBytes := uint32(0x3e0), uint32(0x3db), 64
 	if wolf {
 		wantMissing, wantMismatch, wantBytes = 0xa0, 0x9b, 32
@@ -76,5 +80,52 @@ func checkDigestPeer(t *testing.T, tr transport.TPM, wolf bool) {
 		if !bytes.Equal(got.PolicyDigest.Buffer, expected[:]) {
 			t.Fatal("wrong policy digest")
 		}
+	}
+}
+
+func checkNullDigestPeer(t *testing.T, tr transport.TPM, wolf bool) {
+	t.Helper()
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := (tpm2.LoadExternal{Hierarchy: tpm2.TPMRHNull, InPublic: tpm2.New2B(signedECCPublic(t, &signer.PublicKey))}).Execute(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := tpm2.NamedHandle{Handle: loaded.ObjectHandle, Name: loaded.Name}
+	approved := make([]byte, 32)
+	sum := sha256.Sum256(approved)
+	ticket, err := digest.Verify(tr, key, sum[:], signedSign(t, signer, sum[:]))
+	if err != nil || ticket.Hierarchy != tpm2.TPMRHNull || ticket.Hash != 0 || len(ticket.HMAC) != 0 {
+		t.Fatal("expected short NULL ticket", err)
+	}
+	for _, typ := range []tpm2.TPMSE{tpm2.TPMSEPolicy, tpm2.TPMSETrial} {
+		ps, _ := signedStartSession(t, tr, typ)
+		err := ticket.Authorize(tr, ps, approved, nil, key.Name)
+		rc := peerRC(t, err)
+		t.Logf("NULL digest ticket type %d: %#x", typ, rc)
+		want := uint32(0)
+		if typ == tpm2.TPMSEPolicy {
+			want = 0x126
+			if wolf {
+				want = 0xa0
+			}
+		}
+		got := readPolicyStateDigest(t, tr, ps)
+		var expected [32]byte
+		if typ == tpm2.TPMSETrial {
+			first := policyStateHash(approved, policyCCBytes(tpm2.TPMCCPolicyAuthorize), key.Name.Buffer)
+			expected = policyStateHash(first[:])
+		}
+		if rc != want || got != expected {
+			t.Fatalf("NULL policy result: %v", err)
+		}
+		if _, err := (tpm2.FlushContext{FlushHandle: ps}).Execute(tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (tpm2.FlushContext{FlushHandle: key.Handle}).Execute(tr); err != nil {
+		t.Fatal(err)
 	}
 }

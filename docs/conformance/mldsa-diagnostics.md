@@ -27,6 +27,8 @@ The test uses a 1,024-byte index with a SHA-256 Name, a 32-byte challenge, a SHA
 
 The test measures a one-byte selection, subtracts its fixed overhead from the advertised response limit and verifies the exact fit. The protected response uses 48 more bytes for the nonce and MAC. Different challenge, Name and session lengths change the boundary. The saved AK occupied 2,315 bytes as a complete TPMS_CONTEXT, including a 2,297-byte context blob.
 
+[NV_Certify](../../tpmsim/nv_certify.go) checks authorization, index state and the selected range first. For ML-DSA-65 the signature length is fixed. The handler encodes the empty response fields, adds the statement and signature lengths and checks the capacity left after session overhead. It checks the actual encoding again after signing. The [ordering test](../../tpmsim/mldsa_test.go) uses a signer with unavailable private material. A fitting request reaches the signer, an oversized request returns SIZE and an invalid range still returns NV_RANGE.
+
 One extra byte returns a 10-byte refusal, `0x000003D5` (TPM_RC_SIZE, parameter 3). Reduce the selection if the caller needs the actual bytes. If the caller knows the expected contents, retry with both size and offset zero. The resulting evidence covers the **entire index**. Verify the signature and check the signer, challenge, current index Name and SHA-384 digest against the expected data. Refresh the Name after the first write because the WRITTEN bit changes.
 
 `mldsa65.NVCertify` takes separate signer and read-authority sessions. Configure any parameter protection on the signer. Both response authorizations are checked before the client releases the statement. A second test alters the reader's response MAC and confirms that a fresh two-session retry succeeds at a nonzero offset.
@@ -41,9 +43,9 @@ Go 1.27.0, darwin/arm64, Apple M4 Pro, 1,000 operations per row after eight warm
 
 | Signer | Trace ring | Bytes allocated/op | Allocations/op | Retained records |
 |---|---|---:|---:|---:|
-| Password | Off | 44,419 | 845 | 0 |
-| Password | 8 | 44,408 | 845 | 8 |
-| Protected | Off | 70,537 | 1,691 | 0 |
-| Protected | 8 | 70,536 | 1,691 | 8 |
+| Password | Off | 44,416 | 846 | 0 |
+| Password | 8 | 44,416 | 846 | 8 |
+| Protected | Off | 70,538 | 1,692 | 0 |
+| Protected | 8 | 70,543 | 1,692 | 8 |
 
 Allocation counts describe this run. They are distinct from live heap usage. With tracing enabled the oldest records expired. With tracing off the read returned `inspect.ErrDisabled`.

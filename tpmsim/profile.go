@@ -24,6 +24,9 @@ type keyFamilies struct {
 	mldsa bool
 }
 
+// TPM_PT_INPUT_BUFFER bounds each TPM2B_MAX_BUFFER, independently of frame size.
+const maxInputBuffer = 1024
+
 type frameLimits struct {
 	command, response int
 }

@@ -54,7 +54,7 @@ The [PCR test](../../refsim/pcr_state_test.go) separates digest bytes from count
 - [Direct passwords and PolicyPassword](../../refsim/protected_policy_lockout_test.go) ignore trailing zeros on both sides of the comparison. Leading and interior zeros remain significant. An oversized session credential returns SIZE at the offending session without counting a failed password attempt. Earlier images load without rewriting stored credentials.
 - In the platform profile, [TPM_PT_PERMANENT](../../refsim/permanent_flags_test.go) reports disableClear in bit 8 and inLockout in bit 9. [NV inventory](../../refsim/variable_nv_inventory_test.go) counts a counter as soon as it is defined.
 - [Password sessions](../../refsim/command_boundaries_test.go) require an empty nonce. A nonempty nonce through 64 bytes returns NONCE. A longer nonce fails decoding with SIZE. Both errors identify the session. This field is separate from the nonceTPM parameter of [PolicySecret](../../tpmsim/conformance/policy_secret_test.go).
-- [Policy commands](../../refsim/command_boundaries_test.go) and [GetCapability](../../refsim/capability_parameter_end_test.go) reject extra parameter bytes in a correctly framed request with SIZE. A mismatched frame length still reaches the local COMMAND_SIZE check before the action.
+- [Policy commands](../../refsim/command_boundaries_test.go) and [GetCapability](../../refsim/capability_parameter_end_test.go) reject extra parameter bytes in a correctly framed request with SIZE. PolicyAuthorize and seven object, session and context commands still answer COMMAND_SIZE, as listed in the [local test of every command](../../tpmsim/conformance/parameter_end_test.go). A mismatched frame length still reaches the local COMMAND_SIZE check before the action.
 
 ## Command audit across transitions
 
@@ -74,17 +74,18 @@ Both profiles reject WRITTEN, READLOCKED and WRITELOCKED in parameter 2 of NV_De
 
 ## Differences by command
 
-The seven original rows and five additional rows below account for all 12 entries marked **Different**. The baseline uses go-tpm-tools v0.4.11 and swtpm 0.10.2 with libtpms 0.10.3. A passing test here means the observed branch matches its expectation. Recheck a changed build before revising the expectation.
+The tables account for all 13 commands marked **Different** in the [evidence table](parity.md). The baseline uses go-tpm-tools v0.4.11 and swtpm 0.10.2 with libtpms 0.10.3. A passing test here means the observed branch matches its expectation. Recheck a changed build before revising the expectation.
 
 | Original command(s) | Classification | Evidence and decision |
 |---|---|---|
 | PCR_Read, PCR_Extend, PCR_Event, PCR_Reset | Platform counter policy | [Digest bytes agree](../../refsim/pcr_state_test.go). tpmsim and Microsoft start at 21 and count PCR 16. swtpm starts at 20 and exempts PCR 16. Keep the profile choice under [Part 1 §14.9](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=96). |
 | PolicyTemplate | Reference behavior | Keep the [mutual exclusion rule](#policytemplate-ordering). Only the tested swtpm accepts Template after NameHash. |
 | GetCapability | Inventory, framing and a corrected listing defect | [Attribute words](../../refsim/command_attributes_test.go) agree for all 96 platform commands. Microsoft advertises 114 commands and swtpm 110. Retain AUTHSIZE for an [empty authorization area](../../refsim/capability_parameter_end_test.go) under Part 3 §5.5. [NV enumeration](#nv-handle-visibility) now agrees. |
-| NV_Write | Corrected platform decoder, enrollment compatibility | [Platform and both references](../../refsim/nv_state_test.go) accept 1,024 bytes and return SIZE at parameter 1 (0x1d5) for 1,025. The refusal preserves the Name. Keep VALUE (0x1c4) for [enrollment](../../refsim/diff_test.go) and for a [smaller configured limit](../../tpmsim/conformance/nv_profile_test.go) within the wire bound. |
+| NV_Write | Corrected platform decoder, enrollment compatibility | [Platform and both references](../../refsim/nv_state_test.go) accept 1,024 bytes and return SIZE at parameter 1 (0x1d5) for 1,025. The refusal preserves the Name. Keep VALUE (0x1c4) for [enrollment](../../refsim/diff_test.go) and for a [smaller configured limit](../../tpmsim/conformance/nv_profile_test.go) within the wire bound. [First partial writes](#first-partial-nv-write) also show an allowed fill difference. |
 
 | Newly compared command | Classification | Evidence and decision |
 |---|---|---|
+| Sign | Ticket issuer availability | The [disabled issuer test](#ticket-issuers) keeps the endorsement signer available. Only tpmsim refuses the owner ticket while the owner hierarchy is disabled. |
 | IncrementalSelfTest | Simulated self-tests | After requesting SHA-256, the simulator has no pending tasks. The reference builds had 13 and 15 respectively. Check the [list shape and completion](../../refsim/platform_controls_test.go), allowing the exact task count to vary. All three lists empty after a full self-test. |
 | PCR_Allocate | Required bank and reporting format | Only tpmsim requires SHA-256 to stay allocated. The references accept a pending request to remove it. In a separate [reset case](../../refsim/bank_allocation_test.go), tpmsim omits disabled banks and both references report zero masks. [Part 3 §30.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=335) permits both representations. |
 | ECC_Parameters | Supported curves | [P-256 parameters agree](../../refsim/asymmetric_test.go). Keep the platform curve set. Only the references accept P-224. |
@@ -94,3 +95,13 @@ The seven original rows and five additional rows below account for all 12 entrie
 ## Test evidence
 
 The accompanying Go tests use synthetic fixtures. The optional [reference suite](../../refsim/README.md) compares platform behavior with Microsoft and swtpm. Separate Microsoft comparisons cover enrollment with a matched vendor, including command counts, fixed properties, short frames, empty session areas, a vendor command and an oversized write. A separate integration suite compared 32 client sequences with swtpm 0.10.2 and Microsoft via go-tpm-tools v0.4.11. The tests observed 776 exchanges per engine with matching ordered command and response codes. Startup was observed as a refusal on an already started device. The local and reference startup cases above cover successful transitions separately. The external engines are independent test tools and are unnecessary for this module's test suite.
+
+## Ticket issuers
+
+[Hash boundary tests](../../refsim/hash_limits_test.go) read each device's TPM_PT_INPUT_BUFFER. The platform, Microsoft and swtpm report 1,024 bytes. The pinned fwTPM reports 7,168. All accept that many bytes. One extra byte gives SIZE at parameter 1 (0x1D5), a NULL hash algorithm gives HASH at parameter 2 (0x2C3) and lockout gives VALUE at parameter 3 (0x3C4). Enrollment retains VALUE for an unsupported algorithm. Hash, HMAC and sequence chunks share the advertised input bound, independently of larger PQC frames.
+
+[Part 1 §11.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=84) ties ticket use to hierarchy availability. The test creates a restricted endorsement key and disables the **owner** hierarchy that issued its hash-check ticket. All four engines can still compute Hash and issue an owner ticket. Microsoft, swtpm and the pinned fwTPM also accept the earlier ticket in Sign while owner is disabled. The simulator follows §11.5 and returns TICKET at parameter 3 (0x3E0). Re-enabling owner restores use of the original ticket on every engine. The [local tests](../../tpmsim/conformance/ticket_test.go) also cover SignDigest, a split generated prefix and SequenceComplete. These results concern command parameters, independently of access to the key handle.
+
+## First partial NV write
+
+[TestFirstPartialNVWrite](../../refsim/hash_limits_test.go) writes `55` at offset zero of a two-byte ordinary, non-orderly NV index. The simulator returned `55 00`. Microsoft, swtpm and the pinned fwTPM returned `55 FF`. [Part 1 §34.2.6.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=248) permits either fill. The test preserves that distinction.

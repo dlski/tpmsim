@@ -99,12 +99,12 @@ func startFWTPM(t *testing.T, server string) transport.TPM {
 }
 
 type pqcEngine struct {
-	tr          transport.TPM
-	wolf        bool
-	ak, kem, ek tpm2.NamedHandle
-	signer      mldsa65.Public
-	qn          []byte
-	nvMax       uint32
+	tr     transport.TPM
+	wolf   bool
+	ak, ek tpm2.NamedHandle
+	signer mldsa65.Public
+	qn     []byte
+	nvMax  uint32
 }
 
 func TestFWTPM(t *testing.T) {
@@ -128,7 +128,6 @@ func TestFWTPM(t *testing.T) {
 func (e *pqcEngine) compare(t *testing.T) {
 	e.discover(t)
 	e.ak, e.qn = e.primary(t, tpm2.TPMRHOwner, mldsa65.Template().TPM2B(), []byte{0, 0xa1, 0, 2, 0})
-	e.kem, _ = e.primary(t, tpm2.TPMRHEndorsement, mlkem768.Template().TPM2B(), []byte{0, 0xa0, 0, 0x10, 0, 2})
 	e.ek, _ = e.primary(t, tpm2.TPMRHEndorsement, mlkem768.EKTemplate().TPM2B(), []byte{0, 0xa0, 0, 6, 1, 0, 0, 0x43, 0, 2})
 	t.Run("Quote", e.quotes)
 	t.Run("H27", e.credential)

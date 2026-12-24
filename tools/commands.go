@@ -93,7 +93,7 @@ func readRegistry() []row {
 	}
 	// Expect a standalone section comment immediately above each registry
 	// entry.
-	section := regexp.MustCompile("(?m)^\\s*// §([0-9]+\\.[0-9]+)\\s+(?:tpm2\\.TPMCC|mlkem768\\.CC|digestcmd\\.CC)\\w+:\\s*\\{")
+	section := regexp.MustCompile("(?m)^\\s*// §([0-9]+\\.[0-9]+)\\s+(?:tpm2\\.TPMCC|mlkem768\\.CC|wire\\.CC)\\w+:\\s*\\{")
 	name := regexp.MustCompile(`name:\s*"(TPM2_\w+)"`)
 	run := regexp.MustCompile(`run:\s*(\w+)`)
 	handles := regexp.MustCompile(`handles:\s*(\d+)`)

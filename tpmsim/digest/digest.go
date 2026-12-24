@@ -6,6 +6,7 @@ package digest
 import (
 	"bytes"
 	"errors"
+	"runtime"
 
 	"github.com/dlski/tpmsim/tpmsim/internal/client"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
@@ -15,13 +16,15 @@ import (
 
 // Command and ticket selectors from Library Part 2, Tables 12 and 21.
 const (
-	CCVerifyDigestSignature tpm2.TPMCC = 0x1a5
-	CCSignDigest            tpm2.TPMCC = 0x1a6
-	STDigestVerified        tpm2.TPMST = 0x8027
+	CCVerifyDigestSignature = wire.CCVerifyDigestSignature
+	CCSignDigest            = wire.CCSignDigest
+	STDigestVerified        = wire.STDigestVerified
 )
 
 // Ticket is the digest variant of TPMT_TK_VERIFIED. Hash identifies the
 // signature hash, which can differ from the signing key's Name algorithm.
+// Hash is zero when a NULL ticket omitted the metadata. Authorize preserves
+// the received form. Neither form of NULL ticket grants policy authority.
 type Ticket struct {
 	Hierarchy tpm2.TPMHandle
 	Hash      tpm2.TPMAlgID
@@ -31,12 +34,22 @@ type Ticket struct {
 var (
 	errSize      = errors.New("digest: input exceeds TPM2B limit")
 	errSignature = errors.New("digest: malformed or unsupported signature")
+	errTicket    = errors.New("digest: malformed verification ticket")
 )
 
 // The selector and its union must agree before the typed signature can be marshaled.
-func signatureHash(sig tpm2.TPMTSignature) (tpm2.TPMAlgID, error) {
+func signatureHash(sig tpm2.TPMTSignature) (hash tpm2.TPMAlgID, err error) {
+	// A caller can pair a valid selector with a different concrete union
+	// member. Limit recovery to failed type assertions in go-tpm accessors.
+	defer func() {
+		if v := recover(); v != nil {
+			if _, ok := v.(*runtime.TypeAssertionError); !ok {
+				panic(v)
+			}
+			hash, err = 0, errSignature
+		}
+	}()
 	var rs *tpm2.TPMSSignatureRSA
-	var err error
 	switch sig.SigAlg {
 	case tpm2.TPMAlgRSASSA:
 		rs, err = sig.Signature.RSASSA()
@@ -55,6 +68,16 @@ func signatureHash(sig tpm2.TPMTSignature) (tpm2.TPMAlgID, error) {
 		return 0, errSignature
 	}
 	return rs.Hash, nil
+}
+
+func (ticket Ticket) valid() bool {
+	if !wire.IsHierarchy(ticket.Hierarchy) || ticket.Hash == tpm2.TPMAlgNull {
+		return false
+	}
+	if ticket.Hierarchy == tpm2.TPMRHNull {
+		return len(ticket.HMAC) == 0
+	}
+	return ticket.Hash != 0 && len(ticket.HMAC) > 0 && len(ticket.HMAC) <= wire.MaxDigestSize
 }
 
 // Sign signs a precomputed digest. A nil session uses an empty password.
@@ -107,10 +130,19 @@ func Verify(t transport.TPM, key tpm2.NamedHandle, sum []byte, sig tpm2.TPMTSign
 		return Ticket{}, err
 	}
 	r := wire.NewReader(raw)
-	tag := tpm2.TPMST(r.U16())
-	ticket := Ticket{Hierarchy: tpm2.TPMHandle(r.U32()), Hash: tpm2.TPMAlgID(r.U16()), HMAC: r.TPM2B()}
-	if r.Err() != nil || r.Remaining() != 0 || tag != STDigestVerified || ticket.Hash != hash || len(ticket.HMAC) > 64 || (ticket.Hierarchy == tpm2.TPMRHNull) != (len(ticket.HMAC) == 0) {
-		return Ticket{}, errors.New("digest: malformed verification ticket")
+	if tpm2.TPMST(r.U16()) != STDigestVerified {
+		return Ticket{}, errTicket
+	}
+	ticket := Ticket{Hierarchy: r.Handle()}
+	if !r.ShortNullTicket(ticket.Hierarchy) {
+		ticket.Hash = tpm2.TPMAlgID(r.U16())
+		if ticket.Hash == 0 || ticket.Hash != hash {
+			return Ticket{}, errTicket
+		}
+	}
+	ticket.HMAC = r.TPM2B()
+	if r.Err() != nil || r.Remaining() != 0 || !ticket.valid() {
+		return Ticket{}, errTicket
 	}
 	return ticket, nil
 }
@@ -120,13 +152,18 @@ func (ticket Ticket) Authorize(t transport.TPM, policy tpm2.TPMHandle, approved,
 	if len(approved) > 64 || len(ref) > 64 || len(name.Buffer) > 66 || len(ticket.HMAC) > 64 {
 		return errSize
 	}
+	if !ticket.valid() {
+		return errTicket
+	}
 	var w wire.Writer
 	w.TPM2B(approved)
 	w.TPM2B(ref)
 	w.TPM2B(name.Buffer)
 	w.U16(uint16(STDigestVerified))
 	w.U32(uint32(ticket.Hierarchy))
-	w.U16(uint16(ticket.Hash))
+	if ticket.Hash != 0 {
+		w.U16(uint16(ticket.Hash))
+	}
 	w.TPM2B(ticket.HMAC)
 	raw, err := client.Single(t, tpm2.TPMCCPolicyAuthorize, tpm2.NamedHandle{Handle: policy}, nil, w.Bytes())
 	if err == nil && len(raw) != 0 {

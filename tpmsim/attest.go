@@ -1,8 +1,6 @@
 package tpmsim
 
 import (
-	"bytes"
-
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/dlski/tpmsim/tpmsim/mldsa65"
@@ -94,17 +92,17 @@ type attestationScheme struct {
 	signature signScheme
 }
 
-func attestScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (attestationScheme, error) {
+func attestScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme, param int) (attestationScheme, error) {
 	if pub.Type == mldsa65.Algorithm {
 		if (in.Scheme != tpm2.TPMAlgNull && in.Scheme != mldsa65.Algorithm) || tpmalg.DigestSize(pub.NameAlg) == 0 {
-			return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, 2)
+			return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, param)
 		}
 		// Library v185 errata §§2.6–2.7 use nameAlg for PCR and NV digests.
 		return attestationScheme{dataHash: pub.NameAlg, signature: signScheme{alg: mldsa65.Algorithm, hash: tpm2.TPMAlgNull}}, nil
 	}
 	sc, ok := selectSignScheme(pub, in)
 	if !ok || sc.hash == tpm2.TPMAlgNull {
-		return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, 2)
+		return attestationScheme{}, wire.ParamError(tpm2.TPMRCScheme, param)
 	}
 	return attestationScheme{dataHash: sc.hash, signature: sc}, nil
 }
@@ -132,37 +130,51 @@ func (s *TPM) signAttestation(obj *object, sc attestationScheme, attest []byte) 
 			return nil, err
 		}
 	}
+	return marshalAttestation(attest, sc.signature, sig), nil
+}
+
+func marshalAttestation(attest []byte, scheme signScheme, sig []byte) []byte {
 	var out wire.Writer
 	out.TPM2B(attest)
-	wSignature(&out, sc.signature.alg, sc.signature.hash, sig)
-	return out.Bytes(), nil
+	wSignature(&out, scheme.alg, scheme.hash, sig)
+	return out.Bytes()
 }
 
 // cmdHash implements TPM2_Hash (Part 3 §15.4).
 func cmdHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	data := append([]byte(nil), c.p.TPM2B()...)
-	alg := tpm2.TPMAlgID(c.p.U16())
-	hier := tpm2.TPMHandle(c.p.U32())
-	if err := c.endParameters(); err != nil {
+	data, err := c.p.BoundedTPM2B(maxInputBuffer, 1)
+	if err != nil {
 		return nil, nil, err
+	}
+	alg := tpm2.TPMAlgID(c.p.U16())
+	if c.p.Err() != nil {
+		return nil, nil, c.p.Err()
 	}
 	h, ok := tpmalg.LookupHash(alg)
 	if !ok {
+		// Enrollment retains VALUE for an unsupported algorithm.
+		if s.profile.platform {
+			return nil, nil, wire.ParamError(tpm2.TPMRCHash, 2)
+		}
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 2)
+	}
+	hier := c.p.Handle()
+	if c.p.Err() != nil {
+		return nil, nil, c.p.Err()
+	}
+	if !wire.IsHierarchy(hier) {
+		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
+	}
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 	out := h.Digest(data)
 	var w wire.Writer
 	w.TPM2B(out)
-	w.U16(uint16(tpm2.TPMSTHashCheck))
-	if hier == tpm2.TPMRHNull || isGeneratedPrefix(data) {
-		// Suppress the ticket for input that could be mistaken for
-		// TPM-generated data.
-		w.U32(uint32(tpm2.TPMRHNull))
-		w.TPM2B(nil)
-	} else {
-		w.U32(uint32(hier))
-		w.TPM2B(s.hashCheckTicket(hier, alg, out))
+	if isGeneratedPrefix(data) {
+		hier = tpm2.TPMRHNull
 	}
+	s.writeHashCheck(&w, hier, alg, out)
 	return nil, w.Bytes(), nil
 }
 
@@ -196,9 +208,11 @@ func cmdSign(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if !ok {
 		return nil, nil, wire.ParamError(tpm2.TPMRCScheme, 2)
 	}
+	if !wire.IsHierarchy(valHier) {
+		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
+	}
 	if len(valDigest) != 0 || obj.Public.ObjectAttributes.Restricted {
-		want := s.hashCheckTicket(valHier, sc.hash, digest)
-		if !bytes.Equal(want, valDigest) {
+		if !s.validHashCheck(valHier, sc.hash, digest, valDigest) {
 			return nil, nil, wire.ParamError(tpm2.TPMRCTicket, 3)
 		}
 	} else if len(digest) != tpmalg.DigestSize(sc.hash) {
@@ -234,7 +248,7 @@ func cmdQuote(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	sc, err := attestScheme(obj.Public, inScheme)
+	sc, err := attestScheme(obj.Public, inScheme, 2)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,7 +285,7 @@ func cmdCertify(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
-	sc, err := attestScheme(signer.Public, inScheme)
+	sc, err := attestScheme(signer.Public, inScheme, 2)
 	if err != nil {
 		return nil, nil, err
 	}

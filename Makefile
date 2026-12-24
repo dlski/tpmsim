@@ -19,7 +19,7 @@ test-swtpm:
 
 test-fwtpm:
 	@test -n "$$TPMSIM_FWTPM" || { echo "Set TPMSIM_FWTPM to the fwTPM server binary (see docs/conformance/fwtpm.md)" >&2; exit 1; }
-	CGO_ENABLED=1 go -C refsim test -v -count=1 -run '^TestFWTPM(Digest)?$$' .
+	CGO_ENABLED=1 go -C refsim test -v -count=1 -run '^TestFWTPM(Digest|Boundaries)?$$' .
 
 # Include code reached through public-API tests in the conformance directory.
 coverage:

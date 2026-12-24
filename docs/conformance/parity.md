@@ -2,7 +2,7 @@
 
 Use this table to answer *what did we actually compare?* The [command directory](../tcg/commands.md) gives the profile, TCG Part 3 clause and implementation for the same rows. The [scope notes](README.md) explain profile limits and the [reference guide](../../refsim/README.md) gives the commands to reproduce a result.
 
-All 96 platform commands have a case on both software references. 84 have matching outcomes for the stated checks and 12 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios. The four optional commands have a separate [wolfTPM comparison](fwtpm.md) covering [ML-KEM](../architecture/mlkem.md#evidence) and [digest commands](../architecture/digest.md#evidence). The same peer exercises selected [ML-DSA-65](../architecture/mldsa.md) paths on existing commands. [OpenSSL quote verification](../../refsim/mldsa_openssl_test.go) checks signature interoperability. These runs leave the classical counts unchanged.
+All 96 platform commands have a case on both software references. 83 have matching outcomes for the stated checks and 13 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios. The four optional commands have a separate [wolfTPM comparison](fwtpm.md) covering [ML-KEM](../architecture/mlkem.md#evidence) and [digest commands](../architecture/digest.md#evidence). The same peer exercises selected [ML-DSA-65](../architecture/mldsa.md) paths on existing commands. [OpenSSL quote verification](../../refsim/mldsa_openssl_test.go) checks signature interoperability. The platform counts include the disabled-issuer case for Sign.
 
 | Evidence | Meaning |
 |---|---|
@@ -44,7 +44,7 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_ECC_Parameters` | Different | [TestAsymmetricECCParameters](../../refsim/asymmetric_test.go#L462) | Check P-256 fields and unassigned curve refusal. Only the references return parameters for P-224. |
 | `TPM2_Encapsulate` | wolfTPM | [TestFWTPM](../../refsim/fwtpm_test.go#L110) | [Exchange public keys and ciphertext in both directions](fwtpm.md). Check restricted-key refusal separately. |
 | `TPM2_Decapsulate` | wolfTPM | [TestFWTPM](../../refsim/fwtpm_test.go#L110) | [Exchange public keys and ciphertext in both directions](fwtpm.md). Check restricted-key refusal separately. |
-| `TPM2_Hash` | Both | [TestFlowAgreement](../../refsim/flows_test.go#L253) | Use the resulting digest and validation ticket for restricted signing. |
+| `TPM2_Hash` | Both | [TestHashInputLimits](../../refsim/hash_limits_test.go#L14) | Check the advertised input limit, the first invalid parameter, NULL and owner retry. |
 | `TPM2_HMAC` | Both | [TestStreamKeyedHashHMAC](../../refsim/streams_test.go#L107) | Compare the SHA-256 MAC with a host calculation and check the hash selector refusal. |
 | `TPM2_GetRandom` | Both | [TestPlatformParameterProtection](../../refsim/command_sessions_test.go#L18) | Verify the protected response contains eight bytes. No randomness assessment. |
 | `TPM2_StirRandom` | Both | [TestPlatformControlsStirRandom](../../refsim/platform_controls_test.go#L107) | Accept sampled inputs through 128 bytes, check GetRandom length and reject 129 bytes. |
@@ -60,9 +60,9 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_GetCommandAuditDigest` | Both | [TestCommandAuditDigestAndSignedReport](../../refsim/command_audit_test.go#L284) | Check the host-computed digest and signed report, then read the cleared digest. |
 | `TPM2_GetTime` | Both | [TestSignedEvidenceGetTime](../../refsim/signed_evidence_test.go#L181) | Check signed time against ReadClock bounds, firmware fields and invalid authority refusal. |
 | `TPM2_VerifySignature` | Both | [TestApprovedOwnerPolicy](../../refsim/owner_policy_test.go#L19) | Verify the authority signature and use the owner ticket to approve a policy. |
-| `TPM2_VerifyDigestSignature` | wolfTPM | [TestFWTPMDigest](../../refsim/fwtpm_digest_test.go#L15) | Match the fixed scheme and hash. Bind the hash to a digest verification ticket. [Peer results](../architecture/digest.md#evidence). |
-| `TPM2_Sign` | Both | [TestFlowAgreement](../../refsim/flows_test.go#L253) | Verify a restricted signature and reject a digest that does not match the ticket. |
-| `TPM2_SignDigest` | wolfTPM | [TestFWTPMDigest](../../refsim/fwtpm_digest_test.go#L15) | Use the fixed RSA or ECDSA scheme. Require a hash-check ticket for restricted signing. [Peer results](../architecture/digest.md#evidence). |
+| `TPM2_VerifyDigestSignature` | wolfTPM | [TestFWTPMDigest](../../refsim/fwtpm_digest_test.go#L18) | Match the fixed scheme and hash. Check the signing hash on non-NULL tickets and the short NULL form in real and trial policies. [Peer results](../architecture/digest.md#evidence). |
+| `TPM2_Sign` | Different | [TestSignTicketHierarchy](../../refsim/hash_limits_test.go#L22) | The [ordinary signing flow](../../refsim/flows_test.go) agrees. Only tpmsim rejects an owner ticket while its [issuer is disabled](README.md#ticket-issuers). All accept it after re-enable. |
+| `TPM2_SignDigest` | wolfTPM | [TestFWTPMDigest](../../refsim/fwtpm_digest_test.go#L18) | Use the fixed RSA or ECDSA scheme. Require a hash-check ticket for restricted signing. [Peer results](../architecture/digest.md#evidence). |
 | `TPM2_SetCommandCodeAuditStatus` | Both | [TestCommandAuditCapabilityAndStatus](../../refsim/command_audit_test.go#L215) | Read the audit list after edits and verify the configuration command remains selected. |
 | `TPM2_PCR_Extend` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | SHA-256 PCRs 7 and 16 agree on bytes. PCR 16 advances the counter only on platform and Microsoft. |
 | `TPM2_PCR_Event` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | Check PCR 16 value and counter delta (4 or 0). The typed client omits the returned digest list. |
@@ -82,7 +82,7 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_PolicyCpHash` | Both | [TestPolicyRestrictions](../../refsim/restrictions_test.go#L10) | Compare the SHA-256 digest and reject a subsequent Name hash without mutation. |
 | `TPM2_PolicyNameHash` | Both | [TestPolicyRestrictions](../../refsim/restrictions_test.go#L10) | Compare the real Name hash assertion digest. See PolicyTemplate for order-dependent behavior. |
 | `TPM2_PolicyDuplicationSelect` | Both | [TestMigrationRoundTrip](../../refsim/migration_test.go#L17) | Pin the destination Name with includeObject clear. Enforce both Names on Duplicate. |
-| `TPM2_PolicyAuthorize` | Both | [TestApprovedOwnerPolicy](../../refsim/owner_policy_test.go#L19) | A mismatched policy reference fails at parameter 4. Correct approval authorizes persistence. |
+| `TPM2_PolicyAuthorize` | Both | [TestApprovedOwnerPolicy](../../refsim/owner_policy_test.go#L19) | A mismatched policy reference fails at parameter 4. Correct approval authorizes persistence. See [digest tickets](../architecture/digest.md#evidence) for the separate fwTPM comparison. |
 | `TPM2_PolicyAuthValue` | Both | [TestDifferentialPolicyState](../../refsim/policy_state_test.go#L208) | Trial extension and successful real assertion after a refusal. [Lockout](../../refsim/protected_policy_lockout_test.go) also covers authorization with a protected credential. |
 | `TPM2_PolicyPassword` | Both | [TestDifferentialPolicyState](../../refsim/policy_state_test.go#L208) | Check the digest operation shared with PolicyAuthValue. [Lockout](../../refsim/protected_policy_lockout_test.go) also checks password use during lockout. |
 | `TPM2_PolicyGetDigest` | Both | [TestDifferentialPolicyState](../../refsim/policy_state_test.go#L208) | Read SHA-256 policy state after each step and after refusal. |
@@ -110,7 +110,7 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_NV_UndefineSpace` | Both | [TestNVStateTrajectory](../../refsim/nv_state_test.go#L15) | Verify that public lookup fails after removal. |
 | `TPM2_NV_UndefineSpaceSpecial` | Both | [TestPlatformPolicyDelete](../../refsim/hierarchy_test.go#L106) | Refuse ordinary deletion, then remove a platform-defined index with index policy and platform authorization. |
 | `TPM2_NV_ReadPublic` | Both | [TestNVStateTrajectory](../../refsim/nv_state_test.go#L15) | Check public attributes and Name as write and lock state changes. |
-| `TPM2_NV_Write` | Different | [TestNVWriteBoundary](../../refsim/nv_state_test.go#L271) | All three agree at 1,024 and 1,025 bytes on platform. TestNV pins the enrollment VALUE exception against Microsoft. TestNVStateTrajectory checks partial writes. |
+| `TPM2_NV_Write` | Different | [TestNVWriteBoundary](../../refsim/nv_state_test.go#L271) | All three agree at 1,024 and 1,025 bytes on platform. TestNV pins the enrollment VALUE exception against Microsoft. See [first partial write](README.md#first-partial-nv-write) for the allowed fill difference. |
 | `TPM2_NV_Increment` | Both | [TestNVCounterStateTrajectory](../../refsim/nv_state_test.go#L160) | Check the first two increments, written flag and Name. |
 | `TPM2_NV_Extend` | Both | [TestNVOperationsExtend](../../refsim/nv_operations_test.go#L61) | Check digest, WRITTEN and Name after extension and unchanged state after a surplus parameter. |
 | `TPM2_NV_SetBits` | Both | [TestNVOperationsSetBits](../../refsim/nv_operations_test.go#L119) | Check big-endian OR, Name transitions and truncated input refusal. |

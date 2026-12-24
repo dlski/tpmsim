@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/ecdsa"
-	"crypto/hmac"
 	"crypto/rsa"
-	"crypto/sha512"
 	"encoding/binary"
 	"math/big"
 
-	digestcmd "github.com/dlski/tpmsim/tpmsim/digest"
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
 	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
@@ -21,14 +18,6 @@ const maxExternalRSABytes = 512
 // maxExternalNameBytes is the largest TPM2B_NAME: a two-byte algorithm plus the
 // largest digest this TPM supports.
 const maxExternalNameBytes = 2 + maxDigestSize
-
-func isExternalHierarchy(h tpm2.TPMHandle) bool {
-	switch h {
-	case tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHEndorsement, tpm2.TPMRHNull:
-		return true
-	}
-	return false
-}
 
 // externalECCCurve maps a supported TPM curve to its ECDH implementation and
 // coordinate size.
@@ -139,7 +128,7 @@ func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if c.p.Remaining() != 0 {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing LoadExternal parameters")
 	}
-	if !isExternalHierarchy(hier) {
+	if !wire.IsHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
 
@@ -331,65 +320,13 @@ func cmdVerifySignature(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if hier == tpm2.TPMRHNull || obj.Public.NameAlg == tpm2.TPMAlgNull {
 		ticket = nil
 	} else {
-		ticket = s.verifiedTicket(tpm2.TPMSTVerified, hier, digest, obj.Name, tpm2.TPMAlgNull)
+		ticket = s.verificationMAC(tpm2.TPMSTVerified, hier, digest, obj.Name, tpm2.TPMAlgNull)
 	}
 	var w wire.Writer
 	w.U16(uint16(tpm2.TPMSTVerified))
 	w.U32(uint32(hier))
 	w.TPM2B(ticket)
 	return nil, w.Bytes(), nil
-}
-
-// Part 2 §10.6.5 binds the signature hash after the raw Name only for
-// digest tickets. Legacy verified tickets carry no metadata.
-func (s *TPM) verifiedTicket(tag tpm2.TPMST, h tpm2.TPMHandle, digest, name []byte, hash tpm2.TPMAlgID) []byte {
-	mac := hmac.New(sha512.New, s.hierarchyProof(h))
-	mac.Write(binary.BigEndian.AppendUint16(nil, uint16(tag)))
-	mac.Write(digest)
-	mac.Write(name)
-	if tag == digestcmd.STDigestVerified {
-		mac.Write(binary.BigEndian.AppendUint16(nil, uint16(hash)))
-	}
-	return mac.Sum(nil)
-}
-
-// TPMT_TK_VERIFIED, Part 2 §10.6.5. Only the digest variant carries a hash.
-type verificationTicket struct {
-	tag       tpm2.TPMST
-	hierarchy tpm2.TPMHandle
-	hash      tpmalg.Hash
-	mac       []byte
-}
-
-func readVerifiedTicket(r *wire.Reader, digestEnabled bool) (verificationTicket, error) {
-	ticket := verificationTicket{tag: tpm2.TPMST(r.U16())}
-	if r.Err() != nil {
-		return ticket, r.Err()
-	}
-	if ticket.tag != tpm2.TPMSTVerified && !(digestEnabled && ticket.tag == digestcmd.STDigestVerified) {
-		return ticket, wire.ParamError(tpm2.TPMRCTag, 4)
-	}
-	ticket.hierarchy = r.Handle()
-	if r.Err() != nil {
-		return ticket, r.Err()
-	}
-	if !isExternalHierarchy(ticket.hierarchy) {
-		return ticket, wire.ParamError(tpm2.TPMRCValue, 4)
-	}
-	if ticket.tag == digestcmd.STDigestVerified {
-		alg := tpm2.TPMAlgID(r.U16())
-		if r.Err() != nil {
-			return ticket, r.Err()
-		}
-		var ok bool
-		ticket.hash, ok = tpmalg.LookupHash(alg)
-		if !ok {
-			return ticket, wire.ParamError(tpm2.TPMRCHash, 4)
-		}
-	}
-	var err error
-	ticket.mac, err = r.BoundedTPM2B(maxDigestSize, 4)
-	return ticket, err
 }
 
 // cmdPolicyAuthorize implements TPM2_PolicyAuthorize (Part 3 §23.16).
@@ -439,14 +376,8 @@ func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		if !bytes.Equal(ps.Digest, approvedPolicy) {
 			return nil, nil, wire.ParamError(tpm2.TPMRCValue, 1)
 		}
-		// Only legacy tickets use the Name algorithm (Part 3 §23.16.2).
-		if ticket.tag == digestcmd.STDigestVerified {
-			h = ticket.hash
-		}
-		authHash := h.Digest(concat(approvedPolicy, policyRef))
-		want := s.verifiedTicket(ticket.tag, ticket.hierarchy, authHash, keySign, ticket.hash.ID)
-		if ticket.hierarchy == tpm2.TPMRHNull || !hmac.Equal(ticket.mac, want) {
-			if ticket.tag == digestcmd.STDigestVerified {
+		if !s.validVerificationTicket(ticket, h, approvedPolicy, policyRef, keySign) {
+			if ticket.tag == wire.STDigestVerified {
 				return nil, nil, wire.Errorf(tpm2.TPMRCPolicy, "tpmsim: invalid digest verification ticket")
 			}
 			return nil, nil, wire.ParamError(tpm2.TPMRCValue, 4)

@@ -53,8 +53,9 @@ func (s *TPM) resume() error {
 		return wire.ParamError(tpm2.TPMRCValue, 1)
 	}
 
-	// SU_RESUME keeps STATE_RESET_DATA (null seed, context reservations and
-	// sequence counters) and drops RAM-only loaded objects and sessions.
+	// SU_RESUME keeps STATE_RESET_DATA (null seed and proof, context
+	// reservations and sequence counters) and drops RAM-only loaded objects
+	// and sessions.
 	s.startup.pcr.resume()
 	s.startup.objects = newObjectSlots()
 	s.startup.sessions = newSessionSlots()

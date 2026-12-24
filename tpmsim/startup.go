@@ -82,6 +82,7 @@ func (s *TPM) commitStart(kind startKind, nullSeed []byte) {
 	} else {
 		s.startup.contexts = contextState{saved: make(map[tpm2.TPMHandle]savedSession)}
 		rand.Read(s.startup.contexts.epoch[:])
+		rand.Read(s.startup.nullProof[:])
 		s.startup.sessionMS = 0
 		s.startup.commandAuditDigest = nil
 	}

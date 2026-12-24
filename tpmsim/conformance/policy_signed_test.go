@@ -205,6 +205,11 @@ func TestPolicySignedAuthSignedTicketRoundTripAndReset(t *testing.T) {
 		}
 
 		ps2, _ := signedStartSession(t, tr, tpm2.TPMSEPolicy)
+		setOwnerEnabled(t, tr, false)
+		if rc := signedTicketRC(t, tr, ps2, resp.Timeout.Buffer, cpHashA, policyRef, key.Name.Buffer, resp.PolicyTicket.Tag, resp.PolicyTicket.Hierarchy, resp.PolicyTicket.Digest.Buffer); rc != extParamRC(tpm2.TPMRCTicket, 5) {
+			t.Fatalf("disabled issuer: got %#x", rc)
+		}
+		setOwnerEnabled(t, tr, true)
 		if rc := signedTicketRC(t, tr, ps2, resp.Timeout.Buffer, cpHashA, policyRef, key.Name.Buffer,
 			resp.PolicyTicket.Tag, resp.PolicyTicket.Hierarchy, resp.PolicyTicket.Digest.Buffer); rc != 0 {
 			t.Fatalf("PolicyTicket roundtrip rc=0x%03x", rc)

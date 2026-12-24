@@ -10,6 +10,7 @@ import (
 	"errors"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/dlski/tpmsim/tpmsim/mldsa65"
 	"github.com/dlski/tpmsim/tpmsim/mlkem768"
 	"github.com/google/go-tpm/tpm2"
@@ -79,7 +80,7 @@ func encodeObject(o *object) (objectImage, error) {
 }
 
 func decodeObject(img objectImage) (*object, error) {
-	if !imageHierarchyOK(img.Hierarchy) {
+	if !wire.IsHierarchy(img.Hierarchy) {
 		return nil, errors.New("tpmsim: invalid object hierarchy")
 	}
 	decoded, err := decodePublic(img.Public)
@@ -176,14 +177,6 @@ func imageKeyEqual(a, b crypto.PublicKey) bool {
 	case *ecdsa.PublicKey:
 		b, ok := b.(*ecdsa.PublicKey)
 		return ok && a.Equal(b)
-	}
-	return false
-}
-
-func imageHierarchyOK(h tpm2.TPMHandle) bool {
-	switch h {
-	case tpm2.TPMRHEndorsement, tpm2.TPMRHOwner, tpm2.TPMRHPlatform, tpm2.TPMRHNull:
-		return true
 	}
 	return false
 }

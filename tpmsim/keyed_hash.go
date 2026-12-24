@@ -167,7 +167,7 @@ func hmacSelectHash(pub *tpm2.TPMTPublic, in tpm2.TPMAlgID) (tpm2.TPMAlgID, erro
 
 // cmdHMAC implements TPM2_HMAC (Part 3 §15.5).
 func cmdHMAC(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	buffer, err := c.p.BoundedTPM2B(maxSequenceBuffer, 1)
+	buffer, err := c.p.BoundedTPM2B(maxInputBuffer, 1)
 	if err != nil {
 		return nil, nil, err
 	}

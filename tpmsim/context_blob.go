@@ -21,7 +21,7 @@ func (s *TPM) contextCipher(hierarchy tpm2.TPMHandle) (cipher.AEAD, error) {
 	var binding wire.Writer
 	binding.Raw(s.startup.contexts.epoch[:])
 	binding.U32(uint32(hierarchy))
-	binding.Raw(s.hierarchyProof(hierarchy))
+	binding.Raw(s.device.proofs.forHierarchy(hierarchy))
 	key, err := hkdf.Key(sha256.New, s.startup.nullSeed, binding.Bytes(), "tpmsim/context/v1", 32)
 	if err != nil {
 		return nil, err

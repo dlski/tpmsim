@@ -3,11 +3,8 @@ package tpmsim
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/hmac"
 	"crypto/mldsa"
 	"crypto/rsa"
-	"crypto/sha512"
-	"encoding/binary"
 	"io"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
@@ -54,28 +51,6 @@ func schemeHash(s tpm2.TPMTSigScheme) tpm2.TPMAlgID {
 	return tpm2.TPMAlgNull
 }
 
-func keyScheme(pub *tpm2.TPMTPublic) (alg, hash tpm2.TPMAlgID) {
-	var scheme tpm2.TPMIAlgSigScheme
-	var details *tpm2.TPMUAsymScheme
-	switch pub.Type {
-	case tpm2.TPMAlgRSA:
-		p, err := pub.Parameters.RSADetail()
-		if err != nil {
-			return tpm2.TPMAlgNull, tpm2.TPMAlgNull
-		}
-		scheme, details = p.Scheme.Scheme, &p.Scheme.Details
-	case tpm2.TPMAlgECC:
-		p, err := pub.Parameters.ECCDetail()
-		if err != nil {
-			return tpm2.TPMAlgNull, tpm2.TPMAlgNull
-		}
-		scheme, details = p.Scheme.Scheme, &p.Scheme.Details
-	default:
-		return tpm2.TPMAlgNull, tpm2.TPMAlgNull
-	}
-	return scheme, asymSchemeHash(scheme, details)
-}
-
 func asymSchemeHash(alg tpm2.TPMIAlgSigScheme, d *tpm2.TPMUAsymScheme) tpm2.TPMAlgID {
 	switch alg {
 	case tpm2.TPMAlgRSASSA:
@@ -100,7 +75,7 @@ func selectSignScheme(pub *tpm2.TPMTPublic, in tpm2.TPMTSigScheme) (signScheme, 
 	if pub.Type == mldsa65.Algorithm || in.Scheme == mldsa65.Algorithm {
 		return signScheme{}, false
 	}
-	objAlg, objHash := keyScheme(pub)
+	objAlg, objHash, _ := asymScheme(pub)
 	inHash := schemeHash(in)
 	switch {
 	case objAlg == tpm2.TPMAlgNull:
@@ -185,29 +160,6 @@ func signDigest(rng io.Reader, priv crypto.Signer, sc signScheme, digest []byte)
 	return nil, wire.Errorf(tpm2.TPMRCScheme, "tpmsim: object has no signing key")
 }
 
-// hashCheckTicket covers the digest including its TPM2B length prefix.
-func (s *TPM) hashCheckTicket(hier tpm2.TPMHandle, hashAlg tpm2.TPMAlgID, digest []byte) []byte {
-	mac := hmac.New(sha512.New, s.hierarchyProof(hier))
-	var hdr [4]byte
-	binary.BigEndian.PutUint16(hdr[0:2], uint16(tpm2.TPMSTHashCheck))
-	binary.BigEndian.PutUint16(hdr[2:4], uint16(hashAlg))
-	mac.Write(hdr[:])
-	var size [2]byte
-	binary.BigEndian.PutUint16(size[:], uint16(len(digest)))
-	mac.Write(size[:])
-	mac.Write(digest)
-	return mac.Sum(nil)
-}
-
-// creationTicket covers the raw Name and creation hash without TPM2B lengths.
-func (s *TPM) creationTicket(hier tpm2.TPMHandle, name, creationHash []byte) []byte {
-	mac := hmac.New(sha512.New, s.hierarchyProof(hier))
-	mac.Write([]byte{0x80, 0x21})
-	mac.Write(name)
-	mac.Write(creationHash)
-	return mac.Sum(nil)
-}
-
 // attestDigest hashes the marshaled TPMS_ATTEST once. The qualifying data is
 // already in extraData.
 func attestDigest(hashAlg tpm2.TPMAlgID, attest []byte) ([]byte, error) {
@@ -216,8 +168,4 @@ func attestDigest(hashAlg tpm2.TPMAlgID, attest []byte) ([]byte, error) {
 		return nil, wire.Errorf(tpm2.TPMRCHash, "tpmsim: unsupported hash algorithm %d", hashAlg)
 	}
 	return h.Digest(attest), nil
-}
-
-func isGeneratedPrefix(data []byte) bool {
-	return len(data) >= 4 && data[0] == 0xff && data[1] == 0x54 && data[2] == 0x43 && data[3] == 0x47
 }

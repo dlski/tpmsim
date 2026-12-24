@@ -195,8 +195,8 @@ Compare [Part 1 §9.2](https://cdn.trustedcomputinggroup.org/production/Trusted_
 | Path | Clock and recovery timers | Time and policy time | Live resources |
 |---|---|---|---|
 | Host Reset or CLEAR → CLEAR | Account for the old interval once. Advance the reset count. | Both start at zero. | Rebuild PCRs and discard loaded objects, sessions and saved-session reservations. |
-| Host Restart or STATE → CLEAR | Account for the old interval once. Advance the restart count. | Time starts at zero. Keep saved deadlines. New absolute timeouts use this start. | Rebuild PCRs and advance their generation. Drop loaded slots and saved stClear objects. Retain the null seed, ordinary saved objects and saved sessions. |
-| STATE → STATE on the open device | Wire entry already accounted for time. Advance the restart count. | Time returns to zero. Policy time continues for saved sessions. | Keep the null seed, reservations, saved objects including stClear, and PCRs 0–15. Rebuild PCRs 16–23. Drop loaded objects and sessions. |
+| Host Restart or STATE → CLEAR | Account for the old interval once. Advance the restart count. | Time starts at zero. Keep saved deadlines. New absolute timeouts use this start. | Rebuild PCRs and advance their generation. Drop loaded slots and saved stClear objects. Retain the null seed and proof, ordinary saved objects and saved sessions. |
+| STATE → STATE on the open device | Wire entry already accounted for time. Advance the restart count. | Time returns to zero. Policy time continues for saved sessions. | Keep the null seed and proof, reservations, saved objects including stClear, and PCRs 0–15. Rebuild PCRs 16–23. Drop loaded objects and sessions. |
 | Failed host start | The old epoch remains usable. A retry accounts for the pending interval. | No new epoch is visible. | No loaded resource has been dropped. |
 | Reopen an exported image | Recover persistent data and establish a new host time baseline. | A fresh start clears both. | No live sessions, trace history or pending response crosses the image boundary. |
 

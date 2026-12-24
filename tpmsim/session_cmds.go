@@ -74,7 +74,7 @@ func cmdPolicySecret(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		}
 	}
 	// The policy digest uses the session's own hash algorithm, not a fixed one.
-	sess.Digest = policySecretDigest(sess.Hash, sess.Digest, ent.name, policyRef)
+	sess.Digest = policySignedDigest(sess.Hash, tpm2.TPMCCPolicySecret, sess.Digest, ent.name, policyRef)
 	s.obs.tracePolicyDigest(sess)
 	var w wire.Writer
 	w.TPM2B(nil)

@@ -65,7 +65,7 @@ func cmdCreatePrimary(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	w.TPM2B(creationHash)
 	w.U16(uint16(tpm2.TPMSTCreation))
 	w.U32(uint32(h))
-	w.TPM2B(s.creationTicket(h, obj.Name, creationHash))
+	w.TPM2B(s.creationMAC(h, obj.Name, creationHash))
 	w.TPM2B(obj.Name)
 	return s.publishLoadedObject(c, obj, w.Bytes())
 }
@@ -121,7 +121,7 @@ func cmdCreate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	w.TPM2B(creationHash)
 	w.U16(uint16(tpm2.TPMSTCreation))
 	w.U32(uint32(parent.Hierarchy))
-	w.TPM2B(s.creationTicket(parent.Hierarchy, child.name, creationHash))
+	w.TPM2B(s.creationMAC(parent.Hierarchy, child.name, creationHash))
 	if err := s.checkResponseSize(c, len(w.Bytes())); err != nil {
 		return nil, nil, err
 	}
