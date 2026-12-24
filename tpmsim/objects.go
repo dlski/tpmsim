@@ -96,8 +96,8 @@ func cmdCreate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := schemeChecks(area.header, 2); err != nil {
 		return nil, nil, err
 	}
-	if c.p.Remaining() != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing Create parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 	if err := checkAuthSize(auth, area.header.NameAlg); err != nil {
 		return nil, nil, err
@@ -198,8 +198,8 @@ func cmdLoad(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err := schemeChecks(area.header, 2); err != nil {
 		return nil, nil, err
 	}
-	if c.p.Remaining() != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing Load parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 	if !parent.storageParent() {
 		return nil, nil, wire.HandleError(tpm2.TPMRCType, 1)
@@ -225,10 +225,10 @@ func cmdLoad(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 // cmdFlushContext implements TPM2_FlushContext (Part 3 §28.4).
 // The flush handle is a parameter, outside the handle area.
 func cmdFlushContext(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	if len(c.params) != 4 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: expected one flushHandle")
-	}
 	h := c.p.Handle()
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
+	}
 	if o := s.startup.objects.remove(h); o != nil {
 		s.obs.traceFlushedObject(o)
 		return nil, nil, nil

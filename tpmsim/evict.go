@@ -22,11 +22,8 @@ func cmdEvictControl(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	target := tpm2.TPMHandle(c.p.U32())
-	if c.p.Err() != nil {
-		return nil, nil, c.p.Err()
-	}
-	if c.p.Remaining() != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing EvictControl parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 
 	if target>>24 != 0x81 {

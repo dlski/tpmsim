@@ -15,19 +15,6 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// These handlers check the end themselves and answer COMMAND_SIZE. The rest
-// answer SIZE. Keep the exceptions listed so that a new one is a decision.
-var parameterEndCommandSize = map[tpm2.TPMCC]bool{
-	tpm2.TPMCCStartAuthSession: true,
-	tpm2.TPMCCCreate:           true,
-	tpm2.TPMCCLoad:             true,
-	tpm2.TPMCCLoadExternal:     true,
-	tpm2.TPMCCUnseal:           true,
-	tpm2.TPMCCPolicyAuthorize:  true,
-	tpm2.TPMCCFlushContext:     true,
-	tpm2.TPMCCEvictControl:     true,
-}
-
 // parameterEndProbe sends every frame with one extra parameter byte first.
 // The device must refuse it without a visible change, then run the original.
 // Frames must use passwords or bare policy sessions, whose authorization does
@@ -58,18 +45,18 @@ func (p *parameterEndProbe) Send(cmd []byte) ([]byte, error) {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	want := tpm2.TPMRCSize
-	if parameterEndCommandSize[cc] {
-		want = tpm2.TPMRCCommandSize
+	if len(rsp) != 10 {
+		p.t.Fatalf("command %#x with a trailing byte: got %d response bytes", uint32(cc), len(rsp))
 	}
-	if rc := binary.BigEndian.Uint32(rsp[6:]); rc != uint32(want) || len(rsp) != 10 {
+	want := tpm2.TPMRCSize
+	if rc := binary.BigEndian.Uint32(rsp[6:]); rc != uint32(want) {
 		p.t.Errorf("command %#x with a trailing byte: rc=%#x, %d bytes, want %#x", uint32(cc), rc, len(rsp), uint32(want))
 	}
 	if !reflect.DeepEqual(before, p.state()) {
 		p.t.Errorf("command %#x changed state before refusing a trailing byte", uint32(cc))
 	}
 	rsp, err = p.s.Transport().Send(cmd)
-	if err == nil && binary.BigEndian.Uint32(rsp[6:]) == 0 {
+	if err == nil && len(rsp) >= 10 && binary.BigEndian.Uint32(rsp[6:]) == 0 {
 		p.seen[cc] = true
 	}
 	return rsp, err
@@ -226,7 +213,12 @@ func TestEveryCommandRefusesTrailingParameter(t *testing.T) {
 	}
 	seq := sequence(sha)
 	p.call(tpm2.TPMCCSequenceUpdate, handles{seq}, one, signedB2([]byte("m")))
-	p.call(tpm2.TPMCCSequenceComplete, handles{seq}, one, empty, u32(uint32(owner)))
+	completed := p.call(tpm2.TPMCCSequenceComplete, handles{seq}, one, empty, u32(uint32(owner)))
+	// Snapshots omit the running hash. Verify that only the successful update counted.
+	sum := sha256.Sum256([]byte("m"))
+	if len(completed) < 4 || !bytes.HasPrefix(completed[4:], signedB2(sum[:])) {
+		t.Fatal("unexpected hash after SequenceUpdate retry")
+	}
 	p.call(tpm2.TPMCCEventSequenceComplete, handles{16, sequence(null)}, two, empty)
 
 	// Signing and attestation.

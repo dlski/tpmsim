@@ -22,11 +22,8 @@ func cmdStartAuthSession(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	authHash := tpm2.TPMAlgID(c.p.U16())
-	if c.p.Err() != nil {
-		return nil, nil, c.p.Err()
-	}
-	if c.p.Remaining() != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing StartAuthSession parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 
 	// Enrollment accepts 16..32 bytes and returns a full

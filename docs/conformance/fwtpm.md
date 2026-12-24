@@ -4,6 +4,8 @@ The [comparison](../../refsim/fwtpm_test.go) sends TPM commands to a fresh tpmsi
 
 The same target starts a separate pair of devices for [SignDigest, VerifyDigestSignature and PolicyAuthorize](../architecture/digest.md#evidence). [TestFWTPMBoundaries](../../refsim/hash_limits_test.go) also checks the advertised Hash limit, ticket use with a disabled issuer and the first partial NV write. See [outcomes and classification](README.md#ticket-issuers). The inventories below describe the PQC comparison.
 
+[TestFWTPMParameterEnd](../../refsim/parameter_end_test.go) appends one byte and updates the header length on GetCapability, StartAuthSession, LoadExternal, PolicyAuthorize, FlushContext, Create, Load, Unseal and EvictControl. The pinned fwTPM accepts all nine. tpmsim, Microsoft and swtpm return SIZE (0x095) and accept the original requests on retry. The comparison checks the policy digest, recovered data and persisted Name. It executes each successful operation only once.
+
 ## Reproduce
 
 Tested on macOS arm64 with Apple clang 17.0.0, GNU Autoconf 2.73, Automake, GNU Libtool and Go 1.27.0. Run in a shell from the repository root. The [wolfTPM example](https://github.com/wolfSSL/wolfTPM/blob/49b4e570fcb69bdb774c70e5747e694cb22409d2/examples/pqc/README.md) describes the native prerequisites. These pins build a standalone executable under a disposable directory. Neither Go library links wolfSSL or wolfTPM.

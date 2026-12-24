@@ -65,7 +65,7 @@ func TestEvictControlRefusals(t *testing.T) {
 	evictTestWant(t, s, tpm2.TPMRHOwner, h, evictTestParam(0x82000000), rcOf(wire.ParamError(tpm2.TPMRCValue, 1)))
 	evictTestWant(t, s, tpm2.TPMRHOwner, h, evictTestParam(0x81800000), rcOf(wire.ParamError(tpm2.TPMRCRange, 1)))
 	evictTestWant(t, s, tpm2.TPMRHPlatform, h, ownerTarget, rcOf(wire.HandleError(tpm2.TPMRCHierarchy, 2)))
-	evictTestWant(t, s, tpm2.TPMRHOwner, h, evictTestParam(0x81000000, 0), tpm2.TPMRCCommandSize)
+	evictTestWant(t, s, tpm2.TPMRHOwner, h, evictTestParam(0x81000000, 0), tpm2.TPMRCSize)
 	evictTestWant(t, s, tpm2.TPMRHOwner, h, []byte{0x81}, tpm2.TPMRCCommandSize)
 
 	o.Hierarchy = tpm2.TPMRHPlatform

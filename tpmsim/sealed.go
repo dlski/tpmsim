@@ -138,8 +138,8 @@ func (s *TPM) loadSealed(parent *object, pub *tpm2.TPMTPublic, blob []byte) ([]b
 
 // cmdUnseal implements TPM2_Unseal (Part 3 §12.7).
 func cmdUnseal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
-	if len(c.params) != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: unexpected Unseal parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 	obj, err := s.objectAt(c.handles[0], 1)
 	if err != nil {

@@ -122,11 +122,8 @@ func cmdLoadExternal(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	hier := tpm2.TPMHandle(c.p.U32())
-	if c.p.Err() != nil {
-		return nil, nil, c.p.Err()
-	}
-	if c.p.Remaining() != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing LoadExternal parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 	if !wire.IsHierarchy(hier) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCValue, 3)
@@ -354,8 +351,8 @@ func cmdPolicyAuthorize(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.p.Remaining() != 0 {
-		return nil, nil, wire.Errorf(tpm2.TPMRCCommandSize, "tpmsim: trailing data after PolicyAuthorize parameters")
+	if err := c.endParameters(); err != nil {
+		return nil, nil, err
 	}
 
 	// The Name of keySign must contain a supported hash and its digest,

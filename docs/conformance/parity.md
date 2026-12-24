@@ -4,6 +4,8 @@ Use this table to answer *what did we actually compare?* The [command directory]
 
 All 96 platform commands have a case on both software references. 83 have matching outcomes for the stated checks and 13 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios. The four optional commands have a separate [wolfTPM comparison](fwtpm.md) covering [ML-KEM](../architecture/mlkem.md#evidence) and [digest commands](../architecture/digest.md#evidence). The same peer exercises selected [ML-DSA-65](../architecture/mldsa.md) paths on existing commands. [OpenSSL quote verification](../../refsim/mldsa_openssl_test.go) checks signature interoperability. The platform counts include the disabled-issuer case for Sign.
 
+The [parameter boundary comparison](../../refsim/parameter_end_test.go) also covers eight commands and a GetCapability control on both references. See the [fwTPM difference](fwtpm.md).
+
 | Evidence | Meaning |
 |---|---|
 | Both | The named case runs on tpmsim, Microsoft and swtpm. The row identifies any steps limited to one engine. |
