@@ -1,12 +1,18 @@
 # ML-DSA-65 attestation
 
-Use this opt-in feature to exercise a TPM client that enrolls a restricted signing key and verifies the device's measurements. The [runnable example](../../examples/mldsa/main.go) activates that key with an H-27 endorsement key and checks a fresh quote for PCR 7. It uses synthetic credentials and trusts the test issuer supplied by the application.
+**For developers verifying TPM measurements with ML-DSA-65 signatures.** A quote is a signed report about selected measurement registers (PCRs). The verifier sends a fresh challenge so it can tell whether the report belongs to this request.
+
+Run the example from the repository root.
 
 ```sh
 CGO_ENABLED=0 go -C tpmsim run ../examples/mldsa/main.go
 ```
 
+The example enrolls an attestation key (AK) and verifies a quote for PCR 7. The H-27 endorsement key (EK) uses ML-KEM to recover a secret tied to the AK. The AK uses ML-DSA to sign the report. The verifier checks the signature, challenge and measurements.
+
 ## Choosing a device
+
+Call `tpmsim.NewBuilder().WithMLDSA().Open()` for signing. Add `WithMLKEM()` to use the H-27 enrollment flow shown above. The bits below are the positions in the parameter-set capability reported by the device.
 
 | Builder before Open | Commands | Default EK certificates | ML parameter bits | Image |
 |---|---:|---|---|---|
@@ -14,11 +20,13 @@ CGO_ENABLED=0 go -C tpmsim run ../examples/mldsa/main.go
 | `WithMLKEM()` | 100 | RSA, ECC and H-27 | 1 | v6 |
 | `WithMLDSA().WithMLKEM()` | 100 | RSA, ECC and H-27 | 1 and 4 | v7 |
 
-The options compose in either order. Explicit EK selection still applies at manufacture. The [profile](../../tpmsim/profile.go) enables the platform commands, sets the default reported revision to 185, and uses 64-byte hierarchy material and Name-based creation hashes. Only ML-KEM adds command codes. With the same test seed, enabling ML-DSA on an ML-KEM device preserves the H-27 derivation. A signing-only device has its own seed domain.
+The options work in either order. The platform reports revision 185 by default and uses 64-byte hierarchy material and Name-based creation hashes. Only ML-KEM adds commands. With the same test seed, enabling ML-DSA preserves the H-27 key. A signing-only device has its own seed domain.
 
-These image versions apply without a PCR group policy. A stored group policy selects v8 and requires the same PCR membership on reopen. Reopen each [image](../../tpmsim/state_image.go) with the same options. Version 7 records the parameter sets even if no key has been persisted. A mismatch returns `ErrState`. Existing v2–v6 images retain their original selection rules. There is no automatic conversion. Keep state files private and load only trusted images.
+Reopen a trusted [image](../../tpmsim/state_image.go) with the same key families. Version 7 records them even without persistent keys. A stored PCR group policy selects version 8 and also requires matching group membership. A mismatch returns `ErrState`. Images v2–v6 keep their original selection rules.
 
 ## Follow one quote
+
+The AK Name identifies the public key together with its attributes and policy. Binding the enrollment secret to that Name lets the verifier check which key the device enrolled.
 
 ```text
 CreatePrimary ── public area ──► verifier checks the template and computes the AK Name
@@ -44,7 +52,9 @@ verifier ◄── exact statement + 3,309-byte signature
 
 ## What else works
 
-The same signer handles Certify, CertifyCreation, GetTime, GetSessionAuditDigest, GetCommandAuditDigest and both NV_Certify forms. The pinned go-tpm union lacks this signature type. Use `ParseAttestation` on the response parameters after session validation and decryption. Quote has a high-level helper. [Command tests](../../tpmsim/mldsa_test.go) show the other wire exchanges. The 4,096-byte response includes sessions. A 1,024-byte NV selection exceeds the available space and returns `0x3D5` at size. Set size and offset to zero to certify the digest of the entire index.
+The same signer handles Certify, CertifyCreation, GetTime, GetSessionAuditDigest, GetCommandAuditDigest and both NV_Certify forms. The pinned go-tpm union lacks this signature type. Use `ParseAttestation` on the response parameters after session validation and decryption. Quote has a high-level helper. [Command tests](../../tpmsim/mldsa_test.go) show the other wire exchanges.
+
+**If `NV_Certify` returns `0x3D5`**, the signature and session data may leave too little room for the selected bytes. A 1,024-byte selection exceeds this device’s 4,096-byte response limit. Use a smaller range, or set size and offset to zero to certify the entire index by digest. The [troubleshooting guide](../conformance/mldsa-diagnostics.md) shows the measured limits for each session type.
 
 [Key generation](../../tpmsim/mldsa.go) and [seed storage](../../tpmsim/ml_object.go) support primaries, wrapped children, authorization changes, context reload and persistent keys. Restore regenerates the key from the 32-byte seed and compares its public bytes. External public keys support public reads and contexts. Use the client verifier to check signatures. A loaded public key cannot sign.
 

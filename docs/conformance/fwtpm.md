@@ -1,16 +1,12 @@
-# A second v185 software TPM
+# Comparing tpmsim with wolfTPM fwTPM
 
-The [comparison](../../refsim/fwtpm_test.go) sends TPM commands to a fresh tpmsim instance with `WithMLKEM().WithMLDSA()` and to wolfTPM's fwTPM. Each creates its own keys and sessions. The [cross-engine exchange](../../refsim/fwtpm_pqc_test.go) moves only public keys and ciphertext between engines and compares the resulting secrets in memory. The harness checks attestation signatures using Go's ML-DSA verifier outside both engines. Its evidence applies to these software configurations. Hardware and certificate issuance by a manufacturer remain untested.
+**For maintainers reproducing a TPM Library v185 comparison.** This guide uses wolfTPM’s software TPM as a second implementation. The tests cover post-quantum enrollment and attestation, digest signing, policy assertions and request limits. The results apply to the software builds listed here.
 
-The same target starts a separate pair of devices for [SignDigest, VerifyDigestSignature and PolicyAuthorize](../architecture/digest.md#evidence). [TestFWTPMBoundaries](../../refsim/hash_limits_test.go) also checks the advertised Hash limit, ticket use with a disabled issuer, the first partial NV write and [signing and attestation bounds](README.md#signing-and-attestation-bounds). See [outcomes and classification](README.md#ticket-issuers). The inventories below describe the PQC comparison.
-
-[TestFWTPMParameterEnd](../../refsim/parameter_end_test.go) appends one byte and updates the header length on GetCapability, StartAuthSession, LoadExternal, PolicyAuthorize, FlushContext, Create, Load, Unseal and EvictControl. The pinned fwTPM accepts all nine. tpmsim, Microsoft and swtpm return SIZE (0x095) and accept the original requests on retry. The comparison checks the policy digest, recovered data and persisted Name. It executes each successful operation only once.
-
-The policy comparison checks both trial and real sessions. Each device produces the expected digest for its own manufacturer value, then for a restriction to PCR_Reset. A failed comparison leaves the policy usable for a corrected request.
+If you already have the server binary, run `TPMSIM_FWTPM=/path/to/fwtpm_server make test-fwtpm` from the repository root. To interpret a result, go to [Observations](#observations). A passing run includes known differences in error codes.
 
 ## Reproduce
 
-Tested on macOS arm64 with Apple clang 17.0.0, GNU Autoconf 2.73, Automake, GNU Libtool and Go 1.27.0. Run in a shell from the repository root. The wolfTPM example describes the native prerequisites. These pins build a standalone executable under a disposable directory. Neither Go library links wolfSSL or wolfTPM.
+Tested on macOS arm64 with Apple clang 17.0.0, GNU Autoconf 2.73, Automake, GNU Libtool and Go 1.27.0. Run in a shell from the repository root. The build needs a C compiler, Autoconf, Automake, Libtool, make, curl and tar. These pins build a standalone executable under a disposable directory. Neither Go library links wolfSSL or wolfTPM.
 
 ```sh
 set -eu
@@ -45,6 +41,14 @@ Each cross-engine direction creates and releases its own recipient key and loade
 The test starts the supplied binary in a private temporary directory with distinct ephemeral command and platform ports. The pinned server binds loopback and accepts raw TPM frames on its command socket. Each test terminates its own child process. The target requires a working executable. Ordinary Go tests skip this comparison when the variable is absent.
 
 ## Observations
+
+The [comparison](../../refsim/fwtpm_test.go) sends TPM commands to a fresh tpmsim instance with `WithMLKEM().WithMLDSA()` and to wolfTPM's fwTPM. Each creates its own keys and sessions. The [cross-engine exchange](../../refsim/fwtpm_pqc_test.go) moves only public keys and ciphertext between engines and compares the resulting secrets in memory. The harness checks attestation signatures using Go's ML-DSA verifier outside both engines. Hardware and manufacturer-issued certificates are outside these tests.
+
+The same target starts a separate pair of devices for [SignDigest, VerifyDigestSignature and PolicyAuthorize](../architecture/digest.md#evidence). [TestFWTPMBoundaries](../../refsim/hash_limits_test.go) also checks the advertised Hash limit, ticket use with a disabled issuer, the first partial NV write and [signing and attestation bounds](README.md#signing-and-attestation-bounds). See [outcomes and classification](README.md#ticket-issuers). The inventories below describe the PQC comparison.
+
+[TestFWTPMParameterEnd](../../refsim/parameter_end_test.go) appends one byte and updates the header length on GetCapability, StartAuthSession, LoadExternal, PolicyAuthorize, FlushContext, Create, Load, Unseal and EvictControl. The pinned fwTPM accepts all nine. tpmsim, Microsoft and swtpm return SIZE (0x095) and accept the original requests on retry. The comparison checks the policy digest, recovered data and persisted Name. It executes each successful operation only once.
+
+The policy comparison checks both trial and real sessions. Each device produces the expected digest for its own manufacturer value, then for a restriction to PCR_Reset. A failed comparison leaves the policy usable for a corrected request.
 
 The verbose test logs the algorithm and command inventories. Both revisions read 185. The devices report 100 and 118 commands respectively. PQ parameter masks are `0x12` and `0x3f`. ML-KEM algorithm flags differ (`0x009` vs `0x209`). Library v185 Part 2 §8.2 deprecates those flag bits. The test checks algorithm IDs, parameter masks, command availability, TestParms and the actual templates.
 

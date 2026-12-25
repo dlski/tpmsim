@@ -1,12 +1,18 @@
 # Fixed-scheme digest commands
 
-Choose `tpmsim.NewBuilder().WithDigestCommands().Open()` for a v185 client that already has a digest or needs a verification ticket that identifies the signing hash. This enables the 98 platform commands and two additional commands. Combine with `WithMLKEM()` for 102. Adding `WithPolicyExtensions()` brings the total to 104. Adding `WithMLDSA()` changes which keys the device supports without adding any commands.
+**For client developers using a signature to approve a TPM policy.** A digest is a hash of the data being signed. With a fixed scheme, the key specifies both the signature algorithm and the hash. After verification the TPM returns a ticket, a record it can authenticate later when the policy is used.
 
-The switch sets a default revision of 185. It leaves the key families, primary derivation, NV limits, creation encoding and image version alone. [Compatibility tests](../../tpmsim/conformance/device_profile_test.go) check the same seeded ECC Name and creation data on reopen. Reopen with this switch if the saved command audit selection includes either new command. The device checks that each audited command is available.
+Enable `tpmsim.NewBuilder().WithDigestCommands().Open()`. From the repository root, run the approval example.
+
+```sh
+go -C tpmsim test ./conformance -count=1 -v -run '^TestDigestPolicyAuthorize$'
+```
+
+The example uses SHA-256 to name the key and SHA-384 to sign. The verification ticket tells the TPM to use SHA-384 when checking the approval. This matters when the two hashes differ.
 
 ## One approval
 
-The [client package](../../tpmsim/digest/digest.go) supplies the v185 fields alongside go-tpm handles, sessions and signature structures. The [complete policy example](../../tpmsim/conformance/digest_test.go) deliberately chooses a SHA-256 Name with ECDSA/SHA-384. Follow the [handlers](../../tpmsim/digest.go) in Library Part 3 §§20.4, 20.7 and 23.16.
+The `github.com/dlski/tpmsim/tpmsim/digest` package supplies these commands. It accepts ordinary go-tpm handles, sessions and signatures.
 
 1. Read the current policy digest. Append the policy reference. Compute the digest with the **signing scheme hash**. For a restricted key, use Hash or SequenceComplete on this TPM and keep the returned hash-check ticket. A generated-value prefix suppresses that ticket.
 2. Call `digest.Sign`. SignDigest authorizes the key. It checks the fixed scheme, empty context, digest size and hash-check ticket before signing. An unrestricted key accepts a nil ticket. The command signs the supplied digest directly. The first parameter is the empty context, so TPM first-parameter encryption cannot hide the digest.
@@ -28,6 +34,10 @@ Part 2 §10.6.5 describes a NULL tuple alongside tag-selected metadata. The simu
 `Ticket.Authorize` preserves the received encoding. A caller that needs the algorithm for a short NULL ticket can read it from the signature. The [client tests](../../tpmsim/digest/digest_test.go) check the exact bytes, inconsistent Go signature unions and malformed replies. Trial sessions still parse the fields before computing a policy.
 
 The client checks the Part 2 selectors in Tables 59 and 77. It can forward a peer's firmware- or SVN-limited hierarchy and fixed-output hash. This device implements the four base hierarchies and its own [hash registry](../../tpmsim/internal/alg/hash.go). The [client tests](../../tpmsim/digest/digest_test.go) use synthetic replies to exercise selectors beyond the device profile.
+
+## Device compatibility
+
+The option enables the platform commands plus SignDigest and VerifyDigestSignature. It sets the default reported revision to 185. Key derivation, transfer limits and image format stay the same. Reopen with this option if the saved command audit selection includes either command.
 
 ## Where the decisions live
 

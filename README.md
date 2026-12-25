@@ -1,21 +1,48 @@
 # tpmsim
 
-Run a TPM 2.0 inside a Go test. Pass `device.Transport()` to an ordinary go-tpm client. Each device owns its keys, registers and sessions. The simulator needs Go 1.27 or newer, runs without cgo and opens no sockets.
+**For Go developers testing a TPM 2.0 client.** Run a Trusted Platform Module (TPM) inside your test process. Your client sends its usual commands. Your test can inspect keys, measurements and sessions after each command.
+
+The simulator runs without hardware, a server or cgo. Use test credentials only. A saved device image contains private keys.
 
 ## Try it in a minute
 
-Run from the checkout root.
+From the checkout root with Go 1.27 or newer, run one example.
 
 ```sh
-make example
-go -C tpmaudit run ./examples/live
+go -C tpmsim run ../examples/observe.go
 ```
 
-The first command creates and flushes a key, then verifies post-quantum enrollment and attestation examples. The second opens a browser, measures a boot event, activates a credential and signs a report about the measurement. Select **Quote** to inspect the result. Stop the viewer with Ctrl-C.
+The client creates a key, then unloads it. The two snapshots show the effect of each command.
 
-## Read a PCR
+```text
+1  TPM2_CreatePrimary    loaded objects = 1
+2  TPM2_FlushContext     loaded objects = 0
+```
 
-A platform configuration register (PCR) records measurements in order. This test extends register 7 and reads it back from the SHA-256 bank.
+To watch a boot measurement and a signed report in the browser, run `go -C tpmaudit run ./examples/live`. Select **Quote** to inspect the report. Stop the viewer with Ctrl-C.
+
+## Pick the device
+
+| In a Go test | Use it for |
+|---|---|
+| `tpmsimtest.New(t)` | Enrollment, key creation, basic measurements and attestation |
+| `tpmsimtest.NewPlatform(t)` | Persistent keys, protected sessions and advanced policies |
+
+Both helpers close the device when the test ends. Give your client `device.Transport()`. For explicit control over startup, persistence or tracing, use `tpmsim.NewBuilder()`.
+
+## Use from another module
+
+Place your Go module beside this checkout. Run this command in the directory containing your `go.mod`. The second `tpmsim` in the path is the library directory.
+
+```sh
+go mod edit -require=github.com/dlski/tpmsim/tpmsim@v0.0.0 -replace=github.com/dlski/tpmsim/tpmsim=../tpmsim/tpmsim
+```
+
+### Read a PCR
+
+A platform configuration register (PCR) accumulates measurements in order. Each hash algorithm has its own set of registers, called a bank. This test records one event and reads register 7 in the SHA-256 bank.
+
+Save as `boot_test.go` in your module. Match the package name to your tests.
 
 ```go
 package boot_test
@@ -28,7 +55,7 @@ import (
 )
 
 func TestBoot(t *testing.T) {
-    tr := tpmsimtest.New(t).Transport() // Cleanup is automatic.
+    tr := tpmsimtest.New(t).Transport()
     tpmsimtest.MeasureSHA256(t, tr, 7, []byte("boot policy"))
     result, err := (tpm2.PCRRead{
         PCRSelectionIn: tpm2.TPMLPCRSelection{PCRSelections: []tpm2.TPMSPCRSelection{
@@ -42,36 +69,15 @@ func TestBoot(t *testing.T) {
 }
 ```
 
-## Pick the device
+Run `go mod tidy` and `go test -v -run '^TestBoot$' .`. The bit `1 << 7` selects PCR 7. The test prints its 32-byte value. Change `"boot policy"` and run it again to see the measurement change.
 
-| Need | Use |
+## Where to go next
+
+| If you want to… | Start here |
 |---|---|
-| Enrollment and attestation | `tpmsim.Open()` or `tpmsimtest.New(t)`. The 24 commands cover RSA and ECC keys, synthetic certificates and basic measurements. |
-| Persistent keys, policies or protected sessions | `tpmsimtest.NewPlatform(t)` opens the 98-command profile. |
-| Optional features | Chain `WithPolicyExtensions()`, `WithDigestCommands()`, `WithMLKEM()` or `WithMLDSA()` on `tpmsim.NewBuilder()` before `Open()`. Each enables the platform profile. |
-| Reusable fixtures | `tpmsimtest.NewVendor` creates a test issuer. `tpmsimtest.Checkpoint` copies a provisioned device. |
-| Command history | `tpmsim.NewBuilder().Trace(64).Open()` keeps the last 64 records. `device.Capture(8)` returns public state and up to eight records together. |
+| Integrate the library or prepare a test device | [Library setup](tpmsim/README.md) · [Test recipes](tpmsim/tpmsimtest/README.md) · [Handling test keys](SECURITY.md) |
+| Investigate a failed command | [Audit view](tpmaudit/README.md) · [Known differences](docs/conformance/README.md#differences-by-command) |
+| Check whether a workflow is supported | [Command directory](docs/tcg/commands.md) · [Missing commands](docs/conformance/command-inventory.md) · [Tested behavior](docs/conformance/parity.md) |
+| Change or review the simulator | [Architecture](docs/architecture/README.md) · [Contributing](CONTRIBUTING.md) · [Reference tests](refsim/README.md) |
 
-## Public API boundaries
-
-The caller that opens a device owns persistence and checks `Close()` errors. Give clients the transport and read-only tools the inspection interface. Use synthetic data. Anyone with the state image can recover private keys and restore old state.
-
-## Use from another module
-
-Place this checkout beside the consumer directory and use Go 1.27 or newer in the consumer. Add the test above to the consumer, then run these commands there. The second `tpmsim` in the path is the module directory.
-
-```sh
-go mod edit -require=github.com/dlski/tpmsim/tpmsim@v0.0.0 -replace=github.com/dlski/tpmsim/tpmsim=../tpmsim/tpmsim
-go mod tidy
-go test -v ./...
-```
-
-For an embedded viewer, import `github.com/dlski/tpmsim/tpmaudit` and add the same local mapping for that module before `go mod tidy`. The main module supplies both replacements.
-
-## Check the checkout
-
-`make test` checks the simulator, viewer and command tables. `make test-consumer` runs a separate Go client. The optional reference suite needs a C compiler.
-
-[Library](tpmsim/README.md) · [Test recipes](tpmsim/tpmsimtest/README.md) · [Viewer](tpmaudit/README.md) · [Reference tests](refsim/README.md)
-
-[Architecture](docs/architecture/README.md) · [Command directory](docs/tcg/commands.md) · [Coverage](docs/conformance/command-inventory.md) · [Behavior](docs/conformance/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache 2.0](LICENSE)
+[Apache 2.0 license](LICENSE)

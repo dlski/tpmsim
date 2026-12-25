@@ -1,44 +1,43 @@
 # How a command changes a simulated chip
 
-A simulated TPM is a stateful device inside the caller’s process. A client sends one binary command at a time. The device checks the caller, applies the operation and sends back a response. The application sees a transport. A test can also inspect the resulting public state.
+**For Go developers and reviewers learning the simulator internals.** Follow a write from the client request to the state the next command sees.
 
-The Trusted Computing Group (TCG) splits its TPM Library specification into architecture, data structures and commands. The simulator follows that split. The registry describes the shape of each command, shared processing enforces the common rules and a handler implements the action.
+The simulator runs inside the caller’s process. A client sends one binary command through a transport. The device locks its state, checks the request, runs the handler if allowed and returns a response. An optional observer can see the public result.
 
-[Packages](#package-boundaries) · [Protected NV write](#follow-one-protected-nv-write) · [Policy checks](#when-a-policy-is-checked) · [Lifetimes](#why-the-same-handle-can-mean-something-else) · [Restart](#following-a-restart)
+[One write](#follow-one-protected-nv-write) · [Packages](#package-boundaries) · [Specification](#tcg) · [Policy checks](#when-a-policy-is-checked) · [State lifetimes](#why-the-same-handle-can-mean-something-else) · [Restart](#following-a-restart)
 
-<a id="tcg"></a>
+## Follow one protected NV write
 
-## TCG architecture baseline
+A client wants to write four bytes to a numbered area of nonvolatile storage, called an NV index. The request names two resources by their numeric handles. The first supplies authority and the second selects the index. The data and offset follow. A protected request can encrypt the data while leaving its length visible.
 
-Follow the TPM Library's sequence of decisions when reading or changing the Go code. The published baseline is **TPM Library v185 and errata**. Part 1 §2.5 points to the C reference code that superseded the old Part 4. §5 explains which results clients must see and why comparable subsystem boundaries make tests useful. §8.2, Figure 2 illustrates a successful command. Several orders of checks can be valid on a request containing more than one error. Use a single invalid input when checking a specific response code.
+The first write sets the WRITTEN flag. That flag is part of the public description used to compute the index’s **Name**, so the client needs the new Name for later authenticated requests. The handle can stay the same.
 
-The C reference illustrates the same boundaries. The examples below use its V185.preview source tag. The executable comparisons use the Microsoft engine packaged with go-tpm-tools v0.4.11.
+```mermaid
+sequenceDiagram
+    participant C as go-tpm
+    participant D as Device
+    participant N as NV_Write
+    participant H as Trace history
+    C->>D: Frame and session authorization
+    D->>D: Validate handles and check transmitted bytes
+    D->>D: Decrypt and prepare platform response nonces
+    D->>N: Plain parameters
+    alt Permission, lock or range refusal
+        N-->>D: Return code
+    else Valid ordinary index
+        N->>N: Write bytes and set WRITTEN
+        N-->>D: Success
+        D->>D: Protect response and commit session state
+    end
+    D->>H: Complete record under the device lock
+    D-->>C: Response
+```
 
-| TCG boundary | What crosses it in Go | Decision that stays inside |
-|---|---|---|
-| Protocol → core | [Send or Write](../../tpmsim/transport.go) hands one serialized frame to [dispatch](../../tpmsim/dispatch.go). | The transport owns delivery and pending reads. The core decides whether the command may execute. |
-| Core → platform | [Time and entropy providers](../../tpmsim/api.go) supply values. [File storage](../../tpmsim/state_file.go) publishes an encoded image. Compare the services requested by the core. | The device accounts for elapsed time, validates the state and decides when a transition takes effect. |
-| Platform → core | [Open, Reset and Restart](../../tpmsim/lifecycle.go) are host entry points. Compare the signals accepted by the core. | The host initiates a transition. [Startup](../../tpmsim/startup.go) owns counters and fresh state, while [resume](../../tpmsim/resume.go) owns retention. |
-| Core → algorithms | [Hash choice](../../tpmsim/internal/alg/hash.go), [session cipher](../../tpmsim/internal/alg/session_cipher.go) and [key derivation](../../tpmsim/internal/keygen/derive.go) receive explicit inputs. | TPM rules select eligible schemes, bind Names and choose key lifetimes. Algorithm code needs no access to the device lock or handle table. |
-| Device → observer | [Capture](../../tpmsim/inspect.go) copies public data and recent trace records at the same command boundary. | The device retains secrets and live state. Viewers and other consumers sort, display and navigate detached data. |
-
-The platform **profile** selects a command set. TCG's platform **layer** supplies services such as entropy and time. Either profile uses the same service boundaries.
-
-### Read the command processor beside the C reference
-
-The C reference uses `ExecuteCommand` where this simulator uses [dispatch.go](../../tpmsim/dispatch.go). Consider `NV_Write` as the action. Its two handles are the authority and the index. The earlier, shared processing determines whether this action can ever see the requested bytes.
-
-| Stage | Go path | What to verify |
-|---|---|---|
-| Header and handles | `dispatchFrame` → [registry](../../tpmsim/registry.go) → [request decoding](../../tpmsim/request.go) | Part 3 §§5.2–5.5. Split handles, sessions and parameters once. A valid session tag on a command prohibiting sessions returns AUTH_CONTEXT. An unknown tag returns BAD_TAG. |
-| Access | `handle` → [handle checks and authorization](../../tpmsim/authorization.go) → [session layout and MAC](../../tpmsim/session_protection.go) | Part 1 §§15.7–15.8. Use the original Names and transmitted parameter bytes. A trial policy session computes a digest and cannot authorize an entity. |
-| Prepare | [Session audit](../../tpmsim/audit_session.go) → [command audit](../../tpmsim/command_audit.go) → `decryptRequest` → `prepareResponseNonces` in the platform profile | Part 1 §18. Only an eligible first parameter can be protected. Snapshot inputs for audit before exposing plaintext. |
-| Action | `c.spec.run` → [cmdNVWrite](../../tpmsim/nv.go) → `writeNV` | The handler checks the index, size and range before the first write. A reusable reader takes its field position from the command. Part 2, Table 15 defines how that position is reported. |
-| Return | `encryptResponse` → `commitAudit` → `commitCommandAudit` → [responseAuth](../../tpmsim/response.go) → [traceFinish](../../tpmsim/trace.go) | Use protected response parameters for audit and response authentication. Session audit belongs to the TPM. Diagnostic tracing is a separate host option. |
-
-The registry distinguishes three concepts. `auth` lists zero-based handle positions in authorization order. `firstRole` records an ADMIN or DUP exception to the usual USER role. `sessionHandle` is a one-based slot in the handle area, with zero meaning absent. A session passed there is independent of permission to send a session area. For example, ContextSave can name a session in its first handle, while its `noSessions` flag forbids an authorization area. Parameter protection flags never grant authority.
-
-A refusal normally leaves the target unchanged. Part 1 §36.2 allows specific exceptions for dictionary attack accounting, self-tests and NV failures. [The nonce failure tests](../../tpmsim/conformance/trace_test.go) pin an enrollment compatibility exception explained below. [The command rules](../../tpmsim/command_rules_test.go) and [client tests](../../tpmsim/conformance/command_boundaries_test.go) check session admission, error positions and the transition between clock epochs.
+1. **Receive the command.** [The transport](../../tpmsim/transport.go) takes the device lock. [dispatchFrame](../../tpmsim/dispatch.go) checks the tag and frame size and selects the registered handler. It bounds handle and session parsing before handing a command context to `handle`.
+2. **Identify the caller.** [Authorization](../../tpmsim/authorization.go) resolves the entity at the registered position. The Name binds authorization to the intended entity. [Session protection](../../tpmsim/session_protection.go) verifies the transmitted parameters before using plaintext. A policy session can also restrict the command, name or parameter digest.
+3. **Apply the operation.** [cmdNVWrite](../../tpmsim/nv.go) checks the selected index, permission, locks, transfer bounds and data kind. A counter, bit field or extend index needs its own update command. An ordinary write to one of them returns `0x82`. Only a valid write changes the data and sets the WRITTEN flag.
+4. **Finish the exchange.** [The command path](../../tpmsim/dispatch.go) builds the response, protects the eligible parameter and returns session authorization. In the platform profile, fresh response nonce generation precedes the state-changing step. Enrollment preserves the older order, so a failed response can follow a completed action.
+5. **Inspect the result.** [Trace records](../../tpmsim/trace.go) keep the return code and public effects. `Capture` takes a consistent snapshot and trace tail. Read both when diagnosing a failure. The trace omits private bytes, and the bounded ring can discard earlier records.
 
 ## Package boundaries
 
@@ -87,36 +86,45 @@ The public [inspect](../../tpmsim/inspect/inspect.go) package describes detached
 
 The optional [tpmaudit module](../../tpmaudit/README.md) consumes snapshots and trace pages. Its demo opens a device in the same process, but the handler only receives a read interface. [refsim](../../refsim/README.md) is a test-only module. It runs the library and an independent reference engine, then checks command outcomes. Both tools import the core in one direction. Installing the simulator alone brings in neither the web viewer nor the native reference engine.
 
-## Follow one protected NV write
+<a id="tcg"></a>
 
-```mermaid
-sequenceDiagram
-    participant C as go-tpm
-    participant D as Device
-    participant N as NV_Write
-    participant H as Trace history
-    C->>D: Frame and session authorization
-    D->>D: Validate handles and check transmitted bytes
-    D->>D: Decrypt and prepare platform response nonces
-    D->>N: Plain parameters
-    alt Permission, lock or range refusal
-        N-->>D: Return code
-    else Valid ordinary index
-        N->>N: Write bytes and set WRITTEN
-        N-->>D: Success
-        D->>D: Protect response and commit session state
-    end
-    D->>H: Complete record under the device lock
-    D-->>C: Response
-```
+## TCG architecture baseline
 
-A client wants to change four bytes of an ordinary nonvolatile index. It must name an authorizing entity, the target index, the data and the offset. A protected request can encrypt the data while leaving the two-byte length visible.
+The Trusted Computing Group (TCG) publishes the TPM Library specification. This repository follows **v185 and its errata**. Part 1 describes the lifecycle and shared rules. Part 2 defines structures and encodings. Part 3 gives each command’s inputs, checks and outputs.
 
-1. **Enter once.** [The transport](../../tpmsim/transport.go) takes the device lock. [dispatchFrame](../../tpmsim/dispatch.go) checks the tag and frame size and selects the registered handler. It bounds handle and session parsing before handing a command context to `handle`.
-2. **Identify the caller.** [Authorization](../../tpmsim/authorization.go) resolves the entity at the registered position. A handle is a slot that can be reused. Its Name binds authorization to the entity. [Session protection](../../tpmsim/session_protection.go) verifies the transmitted parameters before using plaintext. A policy session can also restrict the command, name or parameter digest.
-3. **Apply the operation.** [cmdNVWrite](../../tpmsim/nv.go) checks the selected index, permission, locks, transfer bounds and data kind. A counter, bit field or extend index needs its own update command. An ordinary write to one of them returns `0x82`. On success a first write marks the index written, which changes the public Name used in later authorizations.
-4. **Finish the exchange.** [The command path](../../tpmsim/dispatch.go) builds the response, protects the eligible parameter and returns session authorization. In the platform profile, fresh response nonce generation precedes the state-changing step. Enrollment preserves the older order, so a failed response can follow a completed action.
-5. **Observe at a boundary.** [Trace records](../../tpmsim/trace.go) keep the return code and public effects. `Capture` takes a consistent snapshot and trace tail. Read both when diagnosing a failure. The trace omits private bytes, and the bounded ring can discard earlier records.
+Part 1 §2.5 points to the C reference code that superseded the old Part 4. §5 explains which results clients must see and why comparable subsystem boundaries make tests useful. §8.2, Figure 2 illustrates a successful command. Several orders of checks can be valid on a request containing more than one error. Use a single invalid input when checking a specific response code.
+
+The C reference illustrates the same boundaries. The examples below use its V185.preview source tag. The executable comparisons use the Microsoft engine packaged with go-tpm-tools v0.4.11.
+
+| TCG boundary | What crosses it in Go | Decision that stays inside |
+|---|---|---|
+| Protocol → core | [Send or Write](../../tpmsim/transport.go) hands one serialized frame to [dispatch](../../tpmsim/dispatch.go). | The transport owns delivery and pending reads. The core decides whether the command may execute. |
+| Core → platform | [Time and entropy providers](../../tpmsim/api.go) supply values. [File storage](../../tpmsim/state_file.go) publishes an encoded image. | The device accounts for elapsed time, validates the state and decides when a transition takes effect. |
+| Platform → core | [Open, Reset and Restart](../../tpmsim/lifecycle.go) are host entry points. | The host initiates a transition. [Startup](../../tpmsim/startup.go) owns counters and fresh state, while [resume](../../tpmsim/resume.go) owns retention. |
+| Core → algorithms | [Hash choice](../../tpmsim/internal/alg/hash.go), [session cipher](../../tpmsim/internal/alg/session_cipher.go) and [key derivation](../../tpmsim/internal/keygen/derive.go) receive explicit inputs. | TPM rules select eligible schemes, bind Names and choose key lifetimes. Algorithm code needs no access to the device lock or handle table. |
+| Device → observer | [Capture](../../tpmsim/inspect.go) copies public data and recent trace records at the same command boundary. | The device retains secrets and live state. Viewers and other consumers sort, display and navigate detached data. |
+
+The platform **profile** selects a command set. TCG's platform **layer** supplies services such as entropy and time. Either profile uses the same service boundaries.
+
+### Read the command processor beside the C reference
+
+The C reference uses `ExecuteCommand` where this simulator uses [dispatch.go](../../tpmsim/dispatch.go). Consider `NV_Write` as the action. Its two handles are the authority and the index. The earlier, shared processing determines whether this action can ever see the requested bytes.
+
+| Stage | Go path | What to verify |
+|---|---|---|
+| Header and handles | `dispatchFrame` → [registry](../../tpmsim/registry.go) → [request decoding](../../tpmsim/request.go) | Part 3 §§5.2–5.5. Split handles, sessions and parameters once. A valid session tag on a command prohibiting sessions returns AUTH_CONTEXT. An unknown tag returns BAD_TAG. |
+| Access | `handle` → [handle checks and authorization](../../tpmsim/authorization.go) → [session layout and MAC](../../tpmsim/session_protection.go) | Part 1 §§15.7–15.8. Use the original Names and transmitted parameter bytes. A trial policy session computes a digest and cannot authorize an entity. |
+| Prepare | [Session audit](../../tpmsim/audit_session.go) → [command audit](../../tpmsim/command_audit.go) → `decryptRequest` → `prepareResponseNonces` in the platform profile | Part 1 §18. Only an eligible first parameter can be protected. Snapshot inputs for audit before exposing plaintext. |
+| Action | `c.spec.run` → [cmdNVWrite](../../tpmsim/nv.go) → `writeNV` | The handler checks the index, size and range before the first write. A reusable reader takes its field position from the command. Part 2, Table 15 defines how that position is reported. |
+| Return | `encryptResponse` → `commitAudit` → `commitCommandAudit` → [responseAuth](../../tpmsim/response.go) → [traceFinish](../../tpmsim/trace.go) | Use protected response parameters for audit and response authentication. Session audit belongs to the TPM. Diagnostic tracing is a separate host option. |
+
+The registry distinguishes three concepts. `auth` lists zero-based handle positions in authorization order. `firstRole` records an ADMIN or DUP exception to the usual USER role. `sessionHandle` is a one-based slot in the handle area, with zero meaning absent. A session passed there is independent of permission to send a session area. For example, ContextSave can name a session in its first handle, while its `noSessions` flag forbids an authorization area. Parameter protection flags never grant authority.
+
+A refusal normally leaves the target unchanged. Part 1 §36.2 allows specific exceptions for dictionary attack accounting, self-tests and NV failures. [The nonce failure tests](../../tpmsim/conformance/trace_test.go) pin an enrollment compatibility exception explained below. [The command rules](../../tpmsim/command_rules_test.go) and [client tests](../../tpmsim/conformance/command_boundaries_test.go) check session admission, error positions and the transition between clock epochs.
+
+## Authorization, policy and audit
+
+A session carries information across commands. It can prove knowledge of a credential, collect conditions in a policy or record what was executed. The device checks these conditions before the handler changes its target.
 
 ### When the reply uses a different credential
 
@@ -142,7 +150,7 @@ For example, set `maxTries = 2`, `recoveryTime = 5` and `lockoutRecovery = 9`. A
 
 [The shared extension loop](../../tpmsim/pcr.go) runs after the complete input and locality checks for PCR_Extend, PCR_Event and EventSequenceComplete. Applying a SHA-256 digest and a SHA-384 digest to PCR 16 changes two banks, emits two effects when tracing is enabled and advances the counter by two. A null handle leaves the counter alone. PCR_Reset has its own single increment rule. See Part 3 §§22.1–22.2.
 
-An empty list of digests supplied to PCR_Extend changes no measurements. An empty selection supplied to [PolicyPCR](../../tpmsim/boot_policy.go) still updates the policy digest and records the generation in a live session. Clear changes that generation even though the measurements survive. The next assertion then reports PCR_CHANGED. [Follow both paths in the client tests](../../tpmsim/conformance/pcr_generation_test.go).
+A platform configuration register (PCR) accumulates measurements. An empty list of digests supplied to PCR_Extend changes no measurements. An empty selection supplied to [PolicyPCR](../../tpmsim/boot_policy.go) still updates the policy digest and records the generation in a live session. Clear changes that generation even though the measurements survive. The next assertion then reports PCR_CHANGED. [Follow both paths in the client tests](../../tpmsim/conformance/pcr_generation_test.go).
 
 ### When a policy is checked
 

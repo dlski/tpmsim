@@ -1,8 +1,6 @@
 # Comments that help a reviewer
 
-[State ownership](ownership.md) · [TCG working guide](../tcg/working-guide.md) · [Architecture and baseline](README.md#tcg)
-
-**What would a competent reader miss if this comment disappeared?** Keep the explanation if it preserves a contract, a useful specification reference or a reason a plausible change would be wrong. Skip narration of obvious code. A private function can stand on its own.
+**For Go authors and reviewers deciding whether a comment earns its place.** Ask what a reader would miss if it disappeared. Keep a contract, a useful specification reference or the reason a plausible edit would break behavior. Skip narration of obvious code. A private function can stand on its own.
 
 ## Put the explanation where it stays true
 
@@ -51,3 +49,5 @@ Use precise TCG terms. Cite the pinned part, clause, table or equation when it h
 Tests can explain an unusual fixture or the regression a case guards against. Record version-specific observations about Microsoft, swtpm or go-tpm in the test evidence or conformance notes. Keep the compatibility intent beside the code when it explains a surprising branch.
 
 These examples illustrate judgment. They are optional wording, with no required template or comment count.
+
+[State ownership](ownership.md) · [TCG working guide](../tcg/working-guide.md) · [Architecture and baseline](README.md#tcg)

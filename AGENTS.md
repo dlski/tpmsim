@@ -1,11 +1,8 @@
 # Working in tpmsim
 
-These instructions apply across this repository. For TPM work, use the TCG and state ownership guides together.
+**For coding agents working in this repository.** The simulator owns the device, the viewer reads public state, and the reference suite compares results with other engines.
 
-1. [TCG working guide](docs/tcg/working-guide.md) — follow the specification, command order and refusal paths.
-2. [State ownership](docs/architecture/ownership.md) — choose the smallest receiver that can keep related state consistent. Use device-wide access for coordination. See the worked NV write and counter example before moving a mutation.
-
-Find the operation in the [command directory](docs/tcg/commands.md). For build and module conventions see [CONTRIBUTING.md](CONTRIBUTING.md).
+For a TPM change, find the command in the [directory](docs/tcg/commands.md). Use the [TCG working guide](docs/tcg/working-guide.md) for check order and the [state ownership guide](docs/architecture/ownership.md) to decide where to apply the change.
 
 ## Keep the specification and code readable together
 

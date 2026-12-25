@@ -1,25 +1,20 @@
 # ML-KEM-768 on a simulated TPM
 
-Use this option to test a client that exchanges a secret with a TPM or enrolls an attestation key using an ML-KEM endorsement key. The simulator uses Go's `crypto/mlkem` and requires no additional runtime dependency.
+**For developers testing a shared secret exchange or device enrollment with ML-KEM-768.** The sender uses a public key to produce a secret and a ciphertext. It sends the ciphertext to the recipient, who recovers the same secret with the private key.
 
-```go
-device, err := tpmsim.NewBuilder().WithMLKEM().Open()
-if err != nil {
-    return err
-}
-defer device.Close()
-tr := device.Transport()
-```
-
-Run the [complete example](../../examples/mlkem/main.go) from the repository root.
+From the repository root, run the two exchanges.
 
 ```sh
 CGO_ENABLED=0 go -C tpmsim run ../examples/mlkem/main.go
 ```
 
+The example checks a protected round trip, then verifies an endorsement certificate and activates an attestation key. In your own client, open the device with `tpmsim.NewBuilder().WithMLKEM().Open()`. The simulator uses Go’s `crypto/mlkem`.
+
 ## What changes on this device
 
 [The builder](../../tpmsim/builder.go) enables the platform commands and the two operations in [Part 3 §§14.10–14.11](../tcg/commands.md). You can combine it with `Profile`, `Trace` and `With` in either order. The selection applies to one builder. There is no global registration.
+
+The endorsement key (EK) identifies the test device. L-1 and L-2 are the default RSA and ECC endorsement profiles. H-27 adds an ML-KEM endorsement key.
 
 | Device | Commands | Default certificates | Saved state |
 |---|---:|---|---|
@@ -37,9 +32,9 @@ An explicit nonempty `WithEKAlgs` list selects the certificates at manufacture. 
 
 The [command helpers](../../tpmsim/mlkem768/commands.go) accept one go-tpm session. Pass the correct Name for HMAC authorization. Both commands return the secret as the first response parameter. Use a salted session with response encryption when it must stay off the wire. The example uses ECC for go-tpm's `Salted` option. [The session test](../../tpmsim/conformance/mlkem_test.go) independently derives an ML-KEM salt and verifies a protected exchange.
 
-**2. Enroll an ECC attestation key.** Read the H-27 certificate from NV index `0x01C00062` in chunks. The index capacity is 8,500 bytes on this device. The transfer limit remains at most 1,024 bytes. Verify the issuer signature and compare the certificate key with the primary recreated under the endorsement hierarchy using `EKTemplate`. `MatchesCertificate` compares only the public key and its algorithm identifier. The example trusts the test issuer supplied by its caller.
+**2. Enroll an ECC attestation key.** Read the H-27 certificate from nonvolatile (NV) index `0x01C00062` in chunks. The index capacity is 8,500 bytes on this device. The transfer limit remains at most 1,024 bytes. Verify the issuer signature and compare the certificate key with the primary recreated under the endorsement hierarchy using `EKTemplate`. `MatchesCertificate` compares only the public key and its algorithm identifier. The example trusts the test issuer supplied by its caller.
 
-The issuer feeds `Public.LabeledKey()` and the attestation key's Name to `tpm2.CreateCredential`. The device authorizes the EK through `PolicySecret(Endorsement)` and `PolicyOR` in a SHA-384 policy session. `ActivateCredential` recovers the challenge for that Name. A different Name fails the integrity check. This exercises the PolicyA branch of PolicyB in EK Credential Profile 2.7 §§5.4.3 and 5.4.6.5.
+The attestation key’s Name binds its public key, attributes and policy. The issuer feeds `Public.LabeledKey()` and the attestation key's Name to `tpm2.CreateCredential`. The device authorizes the EK through `PolicySecret(Endorsement)` and `PolicyOR` in a SHA-384 policy session. `ActivateCredential` recovers the challenge for that Name. A different Name fails the integrity check. This exercises the PolicyA branch of PolicyB in EK Credential Profile 2.7 §§5.4.3 and 5.4.6.5.
 
 ## Where the implementation lives
 

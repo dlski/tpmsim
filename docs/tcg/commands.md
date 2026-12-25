@@ -1,12 +1,12 @@
 # Command directory
 
-[Architecture](../architecture/README.md) · [Behavioral scope](../conformance/README.md) · [TCG Part 3 v185](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf)
+**For developers looking up a TPM command or tracing it into Go.** Search for the wire name, for example `TPM2_NV_Write`. The rows follow Part 3 of the TPM Library specification. Each one tells you which device exposes the command and where the simulator handles it.
 
-Each row follows Part 3 of the TPM specification. **Rules** opens the registry entry. The handler implements the action. The table number opens the request in Part 3, with the response on the next page or below it.
+- **Profile** tells you what to enable. **Both** includes the default enrollment device. **Platform** requires `WithPlatformCommands()` or any extension. **Policy**, **Digest** and **ML-KEM** require `WithPolicyExtensions()`, `WithDigestCommands()` and `WithMLKEM()` respectively.
+- **H / A** gives the handle count and the zero-based positions that authorize the action. For `NV_Write`, `2 / 0` means the first handle supplies authority and the second selects the index. A dash means no authorizing handle.
+- **Rules** opens the command registration. The named Go function implements the action. **Table** opens the exact request layout in the specification.
 
-**Both** means enrollment and platform. **Platform** is available with `WithPlatformCommands()` or any extension. **Policy**, **Digest** and **ML-KEM** require `WithPolicyExtensions()`, `WithDigestCommands()` and `WithMLKEM()` respectively. `GetCapability` lists the available commands in code order.
-
-**H / A** gives the handle count and then the zero-based authorizing positions. `3 / 0, 1` means three handles and two authorization roles. A dash means no authorizing handle in that row. `FlushContext` takes its handle as a parameter. A command absent from the profile returns `TPM_RC_COMMAND_CODE` on ordinary dispatch.
+`GetCapability` lists commands enabled on your device. A command absent from the profile normally returns `TPM_RC_COMMAND_CODE`. For tested outcomes and exceptions, see [behavior by command](../conformance/parity.md).
 
 | Part 3 · profile | Wire operation | H / A | Handler and decision |
 |---|---|---|---|

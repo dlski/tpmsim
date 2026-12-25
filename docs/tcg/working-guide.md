@@ -1,6 +1,8 @@
 # Changing TPM behavior
 
-Use TPM Library v185 and its errata for the rule. Use a software TPM to check a concrete input. When two engines disagree, record the command, input, versions, profile, response and reason for the simulator’s choice.
+**For contributors implementing or reviewing a command.** Start with the rule in the Trusted Computing Group (TCG) TPM Library v185 and its errata. Follow the command through its last possible refusal, its first state change and the next request that can observe the result.
+
+Use a software TPM to check a concrete input. When two engines disagree, record the command, input, versions, profile, response and reason for the simulator’s choice.
 
 | Question | Specification | Owner in Go |
 |---|---|---|
@@ -8,7 +10,7 @@ Use TPM Library v185 and its errata for the rule. Use a software TPM to check a 
 | How are bits, sizes and error positions encoded? | Part 2, Structures | Wire reader, writer or a specific structure encoder |
 | Which handles authorize an action and what can fail? | Part 3, Commands | Registry for the shape, shared dispatch for common checks, handler for the operation |
 
-The command directory lists each operation in Part 3 order. **Rules** opens its registry entry. The handler link opens the action. The table number identifies the request in the specification.
+The [command directory](commands.md) lists each operation in Part 3 order. **Rules** opens its registry entry. The handler link opens the action. The table number identifies the request in the specification.
 
 ## Read one action from top to bottom
 
@@ -56,4 +58,4 @@ Test success and one refusal. Check the entire response code, including the hand
 
 For shared rules, repeat with another caller. For state that crosses a restart, check the next command after reopening. Compare inspection and capability results at the same device generation.
 
-[Command directory](commands.md) · [Architecture](../architecture/README.md#tcg) · [Ownership](../architecture/ownership.md) · [Comments](../architecture/comments.md) · [Test evidence](../conformance/parity.md)
+[Architecture](../architecture/README.md#tcg) · [Ownership](../architecture/ownership.md) · [Comments](../architecture/comments.md) · [Test evidence](../conformance/parity.md)

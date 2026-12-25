@@ -1,10 +1,8 @@
 # Choosing who owns a TPM state change
 
-[TCG working guide](../tcg/working-guide.md) · [Device architecture](README.md) · [Comment guide](comments.md) · [Command directory](../tcg/commands.md)
+**For contributors deciding where a state change belongs.** Give a function the smallest receiver that can keep the relevant state consistent. The command decides whether the operation is allowed. The resource updates its own state. The device coordinates effects across resources.
 
-**Give a function the smallest receiver that can keep the relevant state consistent.** The device coordinates an exchange. A command explains the operation. The resource that owns a fact keeps it true for every caller.
-
-Use the NV example below to locate the command, inventory, individual index and event recording boundaries in the implementation.
+For example, writing a nonvolatile (NV) index changes its bytes and possibly its identity. Updating a counter can also change the highest value the device has ever assigned. That second fact must survive deletion of the index.
 
 ## Choose a receiver before writing a helper
 
@@ -59,3 +57,5 @@ For the NV example, search for writers of `Data`, both written flags and `counte
 | Repeat with tracing disabled | Device results agree. Only observation changes. |
 
 Start with the [NV lock tests](../../tpmsim/nv_lock_test.go), [typed index tests](../../tpmsim/nv_special_test.go) and [reference trajectories](../../refsim/nv_state_test.go). Add missing cases for the rule being changed. For a structural refactor, preserve behavior and isolate any correction in a separately tested change. Follow the [repository checks](../../CONTRIBUTING.md#checks).
+
+[TCG working guide](../tcg/working-guide.md) · [Device architecture](README.md) · [Comment guide](comments.md) · [Command directory](../tcg/commands.md)

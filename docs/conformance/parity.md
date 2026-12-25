@@ -1,10 +1,8 @@
 # Command parity evidence
 
-Each row names one executable comparison and its scope. Of **98 platform commands**, 83 match the stated checks on Microsoft and swtpm. The other 15 have a documented difference on at least one peer. The six optional commands run against wolfTPM fwTPM. These counts describe the tested inputs and builds.
+**For reviewers checking the evidence behind one command.** Search for the command name. Read the last column to see what the test actually compared, then open the named test for the inputs and expected results.
 
-For example, the PCR setters exist on all three platform devices. The tested swtpm reports no eligible registers, so it refuses a change that the other two accept.
-
-[Command definitions](../tcg/commands.md) · [Differences](README.md#differences-by-command) · [Missing codes](command-inventory.md) · [Peer setup](../../refsim/README.md) · [wolfTPM results](fwtpm.md)
+Of **98 platform commands**, 83 match the stated checks on Microsoft and swtpm. The other 15 have a documented difference on at least one device. The six optional commands run against wolfTPM fwTPM.
 
 | Evidence | Meaning |
 |---|---|
@@ -12,11 +10,9 @@ For example, the PCR setters exist on all three platform devices. The tested swt
 | Different | The case runs on both references. The row or its linked comparison records a difference in a field, supported input or response code. |
 | wolfTPM | The named case runs on tpmsim and the pinned fwTPM build. See linked results for differences. |
 
-Each row names one primary test. A case may compare a return code, a host calculation, a public value or a later effect. Success applies only to the stated case. For example, an accepted protected command says nothing about every authorization combination. In migration tests the receiving device shares its public area and the sender returns the wrapped duplicate and encrypted seed. Each engine keeps its own storage keys, nonces and opaque contexts.
+For example, the tested engines all advertise `PCR_SetAuthValue`. The swtpm build has no eligible registers and refuses a change the other two accept. The test passes when each device gives its expected result.
 
-The following supplemental comparisons run on both reference engines. [TestStorageParentRole](../../refsim/parent_role_test.go) checks that ECC Create and Load reject a signing parent at handle 1 with `0x18A`. It retries with a storage parent and signs with the original key. The [local matrix](../../tpmsim/conformance/parent_role_test.go) also covers ML-KEM children. [TestObjectAuthSize](../../refsim/object_auth_size_test.go) checks the credential boundaries of CreatePrimary, Create and ObjectChangeAuth for SHA-256, including follow-up use of the original and reloaded objects. [TestPasswordNonceSize and TestPolicyParameterEnd](../../refsim/command_boundaries_test.go) check session selectors on HierarchyChangeAuth and surplus bytes on PolicyRestart, PolicyAuthValue, PolicyPassword, PolicyGetDigest, PolicyCommandCode and PolicyCpHash. The latter test reads the policy digest after each refusal.
-
-Run `make test` for local checks and `make test-swtpm` for the full reference set. When a test moves, `make update-commands` refreshes the links. A reviewer must supply the scope and evidence for each new registry entry.
+[Known differences](README.md#differences-by-command) · [Run the comparisons](../../refsim/README.md) · [Command definitions](../tcg/commands.md) · [Missing codes](command-inventory.md)
 
 | Command | Evidence | Test | What the case checks |
 |---|---|---|---|
@@ -124,3 +120,11 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_NV_ReadLock` | Both | [TestNVOperationsReadLock](../../refsim/nv_operations_test.go#L175) | Check lock state, Name, refused read, repeated lock and missing READ_STCLEAR refusal. |
 | `TPM2_NV_ChangeAuth` | Both | [TestNVAuthorizationLifecycle](../../refsim/lockout_test.go#L15) | Rotate an index credential under command policy. Check unchanged Name and contents and rejection of the old credential. [Normalization](../../refsim/nv_auth_normalization_test.go) also checks a padded replacement. |
 | `TPM2_NV_Certify` | Both | [TestNVOperationsCertify](../../refsim/nv_operations_test.go#L257) | Verify ECC and RSA signatures over a range and a whole-index digest, the index Name and uninitialized refusal. |
+
+## Additional comparisons
+
+- [The storage parent test](../../refsim/parent_role_test.go) checks the signing-parent refusal for ECC Create and Load, then retries with a storage parent. The [local cases](../../tpmsim/conformance/parent_role_test.go) include ML-KEM children.
+- [The credential length test](../../refsim/object_auth_size_test.go) checks SHA-256 limits on CreatePrimary, Create and ObjectChangeAuth and follows up with the original and reloaded objects.
+- [The command boundary test](../../refsim/command_boundaries_test.go) checks the session number on HierarchyChangeAuth and the unchanged policy digest after a refusal for surplus bytes.
+
+From the repository root, `make test-reference` runs the Microsoft comparisons. `make test-swtpm` adds swtpm. `make test-fwtpm` uses the [wolfTPM server](fwtpm.md#reproduce) for selected v185 cases.

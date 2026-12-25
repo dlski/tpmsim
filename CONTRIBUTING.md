@@ -1,6 +1,6 @@
 # Contributing
 
-Use Go 1.27 or newer. Run commands from the repository root. The simulator and viewer build with `CGO_ENABLED=0`. Native test engines belong in `refsim/`.
+**For contributors changing the simulator, viewer or tests.** From the checkout root, run `make test` with Go 1.27 or newer. It checks the simulator, viewer and command tables with cgo disabled. Native test engines live in `refsim/`.
 
 ## Changing a command
 
@@ -29,7 +29,7 @@ Pull requests and pushes to main run the ordinary checks and Microsoft compariso
 
 ## Releasing the modules
 
-The version `v0.1.0` below is an example. Each module has its own tag prefix. The reference suite stays local.
+For maintainers preparing a release, `v0.1.0` below is an example. Each module has its own tag prefix. The reference suite stays local.
 
 1. Review public signatures, option defaults, inspection fields, wire responses and image compatibility. Document migration steps for incompatible changes. Record the Go and peer versions tested.
 2. Run the checks above on a clean checkout. Confirm both product modules include their licenses. Run `make check-core-release` before tagging the simulator, for example `tpmsim/v0.1.0`. Verify that a separate consumer can fetch the exact version.
@@ -43,4 +43,4 @@ make check-modules test-audit test-consumer check-viewer-release
 
 4. Commit the reviewed viewer manifest and sums before tagging it, for example `tpmaudit/v0.1.0`. Run `sh tools/test-consumer.sh v0.1.0 v0.1.0` with core then viewer versions. This checks a consumer and installs the CLI without local replacements.
 
-[TPM change guide](docs/tcg/working-guide.md) · [Peer setup](refsim/README.md) · [Measured differences](docs/conformance/README.md#differences-by-command)
+[Guidance for coding agents](AGENTS.md) · [TPM change guide](docs/tcg/working-guide.md) · [Peer setup](refsim/README.md) · [Measured differences](docs/conformance/README.md#differences-by-command)

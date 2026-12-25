@@ -1,6 +1,6 @@
 # Reference comparisons
 
-This test module sends TPM commands to fresh software devices. It needs a C compiler for Microsoft's TPM in go-tpm-tools v0.4.11. No physical device or system daemon is involved. Run the commands below from the repository root.
+**For developers comparing tpmsim with another TPM implementation.** Start with `make test-reference` from the repository root. You need Go 1.27 or newer and a C compiler for Microsoft’s software TPM in go-tpm-tools v0.4.11. Other engines are optional.
 
 | Run | What it compares |
 |---|---|
@@ -17,13 +17,13 @@ go -C refsim test -count=1 -v -run '^TestCommandInventory$' .
 TPMSIM_SWTPM=1 go -C refsim test -count=1 -v -run '^TestPCRGroupCommands$' .
 ```
 
-The first reads the command list and checks every missing code. The second asks which PCRs share authorization. Microsoft and tpmsim report registers 20–22. This swtpm build reports no eligible registers and rejects both setters.
+The first reads the command list and checks every missing code. The second asks which measurement registers (PCRs) share authorization. Microsoft and tpmsim report registers 20–22. This swtpm build reports no eligible registers and rejects both setters.
 
 ## Read the result
 
-Devices generate their own keys. The tests compare deterministic bytes where possible and check signatures, recovered credentials and state transitions where values vary. A refusal test also checks which resources the next command can use.
+A passing test can include a documented difference. Each engine must produce its expected result. Devices generate their own keys. The tests compare deterministic bytes where possible and check signatures, recovered credentials and state transitions where values vary. A refusal test also checks which resources the next command can use.
 
-A passing test can mean the engines differ in an expected way. For example, on a complete 1,025-byte NV write, Microsoft reports `0x1d5` and the enrollment device reports `0x1c4`. The platform device matches Microsoft. Check the build and profile before changing an expected result.
+On a complete 1,025-byte write to nonvolatile (NV) storage, Microsoft reports `0x1d5` and the enrollment device reports `0x1c4`. The platform device matches Microsoft. Check the build and profile before changing an expected result.
 
 ## Check with OpenSSL
 

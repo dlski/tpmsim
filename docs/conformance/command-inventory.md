@@ -1,6 +1,8 @@
 # TPM command coverage
 
-With all options enabled, tpmsim advertises **104 of 134** standard commands in TPM 2.0 Library v185. The default enrollment profile has 24. The platform profile has 98. Each of the following options adds two commands.
+**For developers checking whether tpmsim can run a client workflow.** Look up the commands your client sends in the [missing command list](#the-30-commands-absent-from-tpmsim). For example, `CreateLoaded` is missing, while the separate `Create` and `Load` commands are available.
+
+With all options enabled, tpmsim advertises **104 of 134** standard commands in TPM 2.0 Library v185. The default enrollment profile has 24. The platform profile has 98. Each option below adds two commands to the platform profile.
 
 | Builder option | Commands |
 |---|---|

@@ -1,15 +1,19 @@
-# Behavioral scope
+# What the simulator supports
 
-The simulator implements selected TPM 2.0 behavior for Go tests. The 98 platform commands include the mandatory command names in PC Client 1.06, Table 12. The command index follows TPM Library Part 3 v185. The revision a device reports depends on the selected features.
+**For client developers deciding what a passing test tells them.** Check your device profile first. Two TPMs can expose the same command and accept different key types, authorizations or buffer sizes.
 
-Each platform command has a test on Microsoft and swtpm. Of those tests, 83 agree on the checks shown and 15 record a difference. The six optional commands have cases on wolfTPM fwTPM. These comparisons cover specific inputs and builds. They do not establish hardware or profile certification.
+If a request failed, find its name in [Differences by command](#differences-by-command). For example, a 1,025-byte write to nonvolatile (NV) storage returns `VALUE` on the enrollment profile and `SIZE` on the platform profile. In both cases the write is refused.
+
+## Choose a profile
+
+`tpmsim.Open()` selects enrollment. Pass `tpmsim.DefaultProfile().WithPlatformCommands()` to the builder’s `Profile` method for the larger device. Each optional extension also enables the platform commands.
 
 | Area | Scope |
 |---|---|
 | Enrollment | 24 commands. Passwords and unsalted policy or trial sessions. Historical signer Name and nonce behavior. |
 | Platform | 98 commands. Adds measured boot, HMAC and protected sessions, hierarchy controls, typed NV, contexts, persistence, signed session and command auditing and selected migration operations. |
 | [ML-KEM](../architecture/mlkem.md) | 100 commands. Platform plus ML-KEM-768 encapsulation and decapsulation. The default revision is 185. Saved images require the same builder option. |
-| [ML-DSA](../architecture/mldsa.md) | Restricted ML-DSA-65 attestation on the existing platform commands, with optional ML-KEM. Version 7 images require matching families. Streaming, external μ and digest-based ML-DSA operations are disabled. |
+| [ML-DSA](../architecture/mldsa.md) | Restricted ML-DSA-65 attestation on existing commands. Large signatures reduce the [space for certified NV data](mldsa-diagnostics.md). Streaming, external μ and digest-based operations are disabled. |
 | [Digest commands](../architecture/digest.md) | Platform plus sign and verify for fixed-scheme RSA and ECDSA. 100 commands alone or 102 with ML-KEM. Digest tickets bind the signing hash for PolicyAuthorize. |
 | Policy extensions | 100 commands alone. PolicyCapability checks one exact property. PolicyParameters binds the command code and transmitted parameter bytes, excluding handles and Names. |
 | PCR group | One shared policy and password for PCRs 20–22 by default. Group membership is configurable. Authorization does not grant a different locality. |
@@ -19,6 +23,10 @@ Each platform command has a test on Microsoft and swtpm. Of those tests, 83 agre
 | Persistence | A configured PCR policy selects image v8. The group and key families must match on reopen. The password stays in memory. Images, saved contexts and ordinary wrapped blobs are simulator-specific. Enrollment can read older plaintext test blobs. Treat all images as confidential. |
 
 ## Interpreting a result
+
+The 98 platform commands include the mandatory command names in PC Client 1.06, Table 12. The directory uses TPM Library Part 3 v185 for navigation. The revision a device reports depends on the selected features.
+
+All 98 have a comparison on Microsoft and swtpm. The stated checks agree for 83 commands. The other 15 have a recorded difference. Six optional commands have cases on wolfTPM fwTPM. These tests cover specific inputs and software builds. They do not establish hardware or profile certification.
 
 * The [architecture baseline](../architecture/README.md#tcg) follows TCG command processing. Part 3 §5.5 distinguishes a forbidden session area (AUTH_CONTEXT) from an unknown command tag (BAD_TAG). For an allowed sessions tag, the minimum authorization area is nine bytes. Both profiles reject a shorter area with AUTHSIZE (0x144). Both [software references](../../refsim/capability_parameter_end_test.go) return SIZE (0x095) for the zero-length case. See the [framing checks](../../tpmsim/conformance/session_area_test.go).
 * [Measurement and credential rules](../architecture/README.md#when-the-reply-uses-a-different-credential) govern which state a successful response describes. [Saved contexts](../architecture/README.md#which-resource-does-contextload-restore) include public-only keys and hash, HMAC and event sequences.
@@ -94,7 +102,9 @@ The table covers all 15 commands marked **Different** in the [evidence table](pa
 
 ## Test evidence
 
-The accompanying Go tests use synthetic fixtures. The optional [reference suite](../../refsim/README.md) compares platform behavior with Microsoft and swtpm. Separate Microsoft comparisons cover enrollment with a matched vendor, including command counts, fixed properties, short frames, empty session areas, a vendor command and an oversized write. A separate integration suite compared 32 client sequences with swtpm 0.10.2 and Microsoft via go-tpm-tools v0.4.11. The tests observed 776 exchanges per engine with matching ordered command and response codes. Startup was observed as a refusal on an already started device. The local and reference startup cases above cover successful transitions separately. The external engines are independent test tools and are unnecessary for this module's test suite.
+The [reference suite](../../refsim/README.md) compares platform behavior with Microsoft and swtpm. Microsoft enrollment tests use a matching synthetic vendor to compare command counts, fixed properties, short frames, session areas, a vendor command and oversized writes.
+
+A separate integration run covered 32 client sequences on tpmsim, swtpm 0.10.2 and Microsoft via go-tpm-tools v0.4.11. All 776 exchanges per engine matched in command order and response code. In that run, Startup was refused on an already started device. The lifecycle tests above cover successful startup.
 
 ## Ticket issuers
 
