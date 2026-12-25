@@ -2,6 +2,8 @@
 
 Use this table to answer *what did we actually compare?* The [command directory](../tcg/commands.md) gives the profile, TCG Part 3 clause and implementation for the same rows. The [scope notes](README.md) explain profile limits and the [reference guide](../../refsim/README.md) gives the commands to reproduce a result.
 
+See the [command inventory](command-inventory.md) for missing codes and the builds that advertise them.
+
 All 96 platform commands have a case on both software references. 83 have matching outcomes for the stated checks and 13 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios. The four optional commands have a separate [wolfTPM comparison](fwtpm.md) covering [ML-KEM](../architecture/mlkem.md#evidence) and [digest commands](../architecture/digest.md#evidence). The same peer exercises selected [ML-DSA-65](../architecture/mldsa.md) paths on existing commands. [OpenSSL quote verification](../../refsim/mldsa_openssl_test.go) checks signature interoperability. The platform counts include the disabled-issuer case for Sign.
 
 The [parameter boundary comparison](../../refsim/parameter_end_test.go) also covers eight commands and a GetCapability control on both references. See the [fwTPM difference](fwtpm.md).

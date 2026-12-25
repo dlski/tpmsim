@@ -14,6 +14,8 @@ The [wire comparisons](diff_test.go) use fresh devices. They compare full determ
 
 The [platform session tests](command_sessions_test.go) run seven request or response protection cases plus a GetRandom control on every enabled engine. They also check the parameter number on a rejected PCR selection and the session-tag error on ContextSave, ContextLoad and FlushContext. The [command matrix](../docs/conformance/parity.md) maps each tested behavior to its primary case.
 
+[Command inventory](../docs/conformance/command-inventory.md) compares advertised command codes with the v185 catalog. Run `go test -count=1 -v -run '^TestCommandInventory$' .` here. Set `TPMSIM_SWTPM=1` and `TPMSIM_FWTPM` to include the optional peers.
+
 ## ML-DSA software peer
 
 Set `TPMSIM_OPENSSL` to an OpenSSL 3.5+ executable. Run `CGO_ENABLED=0 go -C refsim test -v -count=1 mldsa_openssl_test.go`. [TestMLDSAOpenSSL](mldsa_openssl_test.go) checks the original quote bytes and a modified statement using the public key from the TPM. It covers signature verification only.

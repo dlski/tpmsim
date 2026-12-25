@@ -4,7 +4,7 @@ Run a TPM 2.0 inside a Go test. Give an ordinary go-tpm client a transport, send
 
 **Go 1.27 or newer · Apache-2.0**. Start with a checkout and `make example`. For use before the first release, follow [local integration](#use-from-another-module).
 
-[TCG architecture baseline](docs/architecture/README.md#tcg) · [Command directory](docs/tcg/commands.md) · [Parity evidence](docs/conformance/parity.md) · [Behavioral scope](docs/conformance/README.md)
+[TCG architecture baseline](docs/architecture/README.md#tcg) · [Command directory](docs/tcg/commands.md) · [Missing commands by peer](docs/conformance/command-inventory.md) · [Parity evidence](docs/conformance/parity.md) · [Behavioral scope](docs/conformance/README.md)
 
 ## Repository map
 
@@ -71,6 +71,8 @@ func main() {
 ```
 
 The selection has one bit set for PCR 0. The TPM returns its 32-byte value in the SHA-256 bank. The [executable examples](tpmsim/example_test.go) also show how to read a command trace. In a Go test, `tpmsimtest.New(t)` from [tpmsimtest](tpmsim/tpmsimtest/new.go) opens the default device and registers cleanup.
+
+Use the [test scenario catalog](tpmsim/tpmsimtest/README.md) to start with a measured boot, a loaded key, a policy session or a provisioned test device.
 
 ## Pick the device
 
