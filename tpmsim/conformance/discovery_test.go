@@ -13,7 +13,7 @@ func TestCommandDiscovery(t *testing.T) {
 		count   int
 	}{
 		{"default", tpmsim.DefaultProfile(), 24},
-		{"platform", tpmsim.DefaultProfile().WithNVBufferMax(128).WithPlatformCommands(), 96},
+		{"platform", tpmsim.DefaultProfile().WithNVBufferMax(128).WithPlatformCommands(), 98},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openBasicProfile(t, tc.profile)

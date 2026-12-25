@@ -38,6 +38,7 @@ func (m pcrMask) set(i int) {
 // pcrState owns the active startup PCR banks and their update generation.
 // Pending bank allocation stays in persistent state.
 type pcrState struct {
+	auth    []byte
 	banks   []*pcrBank
 	counter uint32
 }
@@ -80,6 +81,7 @@ func (p *pcrState) changed() { p.counter++ }
 // start replaces the active banks from the persistent allocation. A restart
 // keeps the preceding generation; any other start begins at the initial count.
 func (p *pcrState) start(allocation pcrAllocation, keepGeneration bool) {
+	p.auth = nil
 	p.banks = allocation.build()
 	if keepGeneration {
 		p.counter += pcrStartupCounter

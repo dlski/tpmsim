@@ -219,6 +219,9 @@ func policyRestrictions(s inspect.Session) []string {
 	if s.HasNameHash {
 		fields = append(fields, "nameHash set")
 	}
+	if s.HasParameterHash {
+		fields = append(fields, "Command and parameters fixed (pHash)")
+	}
 	if s.HasTemplateHash {
 		fields = append(fields, "templateHash set")
 	}

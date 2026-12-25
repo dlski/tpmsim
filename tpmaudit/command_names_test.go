@@ -16,14 +16,15 @@ func TestFallbackNamesMatchDevice(t *testing.T) {
 		count int
 	}{
 		{"enrollment", tpmsim.NewBuilder(), 24},
-		{"platform", tpmsim.NewBuilder().Profile(tpmsim.DefaultProfile().WithPlatformCommands()), 96},
-		{"kem", tpmsim.NewBuilder().WithMLKEM(), 98},
-		{"dsa", tpmsim.NewBuilder().WithMLDSA(), 96},
-		{"digest", tpmsim.NewBuilder().WithDigestCommands(), 98},
-		{"kem-dsa", tpmsim.NewBuilder().WithMLKEM().WithMLDSA(), 98},
-		{"digest-dsa", tpmsim.NewBuilder().WithDigestCommands().WithMLDSA(), 98},
-		{"digest-kem", tpmsim.NewBuilder().WithDigestCommands().WithMLKEM(), 100},
-		{"all", tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands(), len(commandReferences)},
+		{"platform", tpmsim.NewBuilder().Profile(tpmsim.DefaultProfile().WithPlatformCommands()), 98},
+		{"kem", tpmsim.NewBuilder().WithMLKEM(), 100},
+		{"dsa", tpmsim.NewBuilder().WithMLDSA(), 98},
+		{"digest", tpmsim.NewBuilder().WithDigestCommands(), 100},
+		{"kem-dsa", tpmsim.NewBuilder().WithMLKEM().WithMLDSA(), 100},
+		{"digest-dsa", tpmsim.NewBuilder().WithDigestCommands().WithMLDSA(), 100},
+		{"digest-kem", tpmsim.NewBuilder().WithDigestCommands().WithMLKEM(), 102},
+		{"policy", tpmsim.NewBuilder().WithPolicyExtensions(), 100},
+		{"all", tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands().WithPolicyExtensions(), len(commandReferences)},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkFallbackNames(t, tc.b, tc.count) })
 	}

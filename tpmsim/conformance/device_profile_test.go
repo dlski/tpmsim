@@ -21,13 +21,13 @@ func TestDeviceProfileCompatibility(t *testing.T) {
 		revision, index, commands, size uint32
 		primary, creation               string
 	}{
-		{"platform", false, false, 159, 2048, 96, 55,
+		{"platform", false, false, 159, 2048, 98, 55,
 			"000b41a6736e65e72b5d2becc3b3d46a75195178258144db2227f6faa164654e3163",
 			"5da041bac0ee3135aebb0cadfba497c6a1877fae832dd3d1f8f7a871b825e854"},
-		{"Digest", false, true, 185, 2048, 98, 55,
+		{"Digest", false, true, 185, 2048, 100, 55,
 			"000b41a6736e65e72b5d2becc3b3d46a75195178258144db2227f6faa164654e3163",
 			"5da041bac0ee3135aebb0cadfba497c6a1877fae832dd3d1f8f7a871b825e854"},
-		{"ML-KEM", true, false, 185, 8500, 98, 23,
+		{"ML-KEM", true, false, 185, 8500, 100, 23,
 			"000bd5d928f4789cd1a4fc8c6e1236b8997e233f7b3bb7d5e22a1882fbf493ba5f96",
 			"7cff82807f272aee96046f9a8dbece9e63e04694b5b784e2058289dc9a58fbe0"},
 	} {

@@ -89,6 +89,14 @@ func (s *TPM) verifyRequest(c *cmdCtx, idx int, ent *entity) error {
 	if len(ps.CPHash) > 0 && !bytes.Equal(ps.CPHash, cpHash) {
 		return wire.SessionError(tpm2.TPMRCPolicyFail, idx+1)
 	}
+	// PolicyParameters omits the Names but still covers parameters as sent,
+	// before the first parameter is decrypted.
+	if want := ps.Assertions.ParameterHash; len(want) != 0 {
+		got := tpmalg.Digest(ps.Hash, concat(policyCC(c.cc), c.params))
+		if !bytes.Equal(got, want) {
+			return wire.SessionError(tpm2.TPMRCPolicyFail, idx+1)
+		}
+	}
 	var auth []byte
 	if ent != nil {
 		auth = bytes.TrimRight(ent.auth, "\x00")

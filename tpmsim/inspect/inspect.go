@@ -71,9 +71,11 @@ type Profile struct {
 	NVBufferMax            int
 	NVReadOffsetRangeError bool
 
-	DigestCommands bool
-	MLKEM          bool
-	MLDSA          bool
+	DigestCommands   bool
+	PolicyExtensions bool
+	PCRAuthMask      uint32 // bit i selects PCR i for both authorization and policy
+	MLKEM            bool
+	MLDSA            bool
 }
 
 // Limits are the effective resource and transfer limits of the instance.
@@ -105,6 +107,8 @@ type Vendor struct {
 
 // Persistent is state that survives every TPM start and state image.
 type Persistent struct {
+	PCRPolicyHash uint16
+	PCRPolicy     []byte
 	ClearDisabled bool
 	Vendor        Vendor
 	ClockMS       uint64
@@ -214,11 +218,11 @@ type Object struct {
 type Session struct {
 	Auditing, ExclusiveAudit bool
 	// Restriction presence only. Auth values and command hashes stay private.
-	RequiresPassword, RequiresAuthValue bool
-	HasNameHash, HasTemplateHash        bool
-	Locality                            uint8
-	RequiresPhysicalPresence            bool
-	ChecksNVWritten, NVWritten          bool
+	RequiresPassword, RequiresAuthValue            bool
+	HasNameHash, HasTemplateHash, HasParameterHash bool
+	Locality                                       uint8
+	RequiresPhysicalPresence                       bool
+	ChecksNVWritten, NVWritten                     bool
 	// Public assertions only. A zero value means the restriction is unset.
 	CommandCode, PCRCounter uint32
 	HasCPHash, HasDeadline  bool

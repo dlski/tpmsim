@@ -29,9 +29,14 @@ const commandAuditImageVersion = 5
 const mlkemImageVersion = 6
 const familyImageVersion = 7
 
+// Older readers must reject an image with an active PCR policy instead
+// of silently dropping the policy on restore.
+const pcrPolicyImageVersion = 8
+
 type image struct {
 	Hierarchy  hierarchyState
 	Allocation pcrAllocation
+	PCRPolicy  pcrPolicy
 	DAConfig   daParameters
 	Version    int
 	CounterMax uint64
@@ -101,11 +106,19 @@ func (s *TPM) loadImage(img *image) error {
 		if img.Version == mlkemImageVersion {
 			required = mlkem768Bit
 		}
-	} else if required&mldsa65Bit == 0 {
+	} else if img.Version == familyImageVersion && required&mldsa65Bit == 0 {
 		return fmt.Errorf("%w: missing ML-DSA parameter set", ErrState)
 	}
 	if required != s.profile.families.parameterSets() {
 		return fmt.Errorf("%w: key family mismatch", ErrState)
+	}
+	if img.Version == pcrPolicyImageVersion {
+		if !img.PCRPolicy.validFor(s.profile) {
+			return fmt.Errorf("%w: invalid PCR policy or authorization group mismatch", ErrState)
+		}
+		s.device.pcrPolicy = img.PCRPolicy
+	} else if img.PCRPolicy.Mask != 0 || img.PCRPolicy.Hash != 0 || len(img.PCRPolicy.Digest) != 0 {
+		return fmt.Errorf("%w: PCR policy in an older image", ErrState)
 	}
 	if img.Version >= mlkemImageVersion {
 		if err := img.validateMLProfile(s.profile.seedSize); err != nil {
@@ -293,8 +306,12 @@ func (s *TPM) encodeImage() ([]byte, error) {
 		img.Allocation = s.device.allocation
 		img.DAConfig = s.device.daConfig
 	}
-	if s.profile.minImageVersion >= commandAuditImageVersion || !s.device.commandAudit.isDefault() {
-		img.Version = commandAuditImageVersion
+	if len(s.device.pcrPolicy.Digest) != 0 {
+		img.PCRPolicy = s.device.pcrPolicy
+		img.Version = pcrPolicyImageVersion
+	}
+	if max(img.Version, s.profile.minImageVersion) >= commandAuditImageVersion || !s.device.commandAudit.isDefault() {
+		img.Version = max(img.Version, commandAuditImageVersion)
 		img.CommandAudit = &s.device.commandAudit
 	}
 	img.Version = max(img.Version, s.profile.minImageVersion)
@@ -344,7 +361,7 @@ func decodeImage(b []byte) (*image, error) {
 	if err := stateimage.Decode(b, &img); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrState, err)
 	}
-	if img.Version < stateVersion || img.Version > familyImageVersion {
+	if img.Version < stateVersion || img.Version > pcrPolicyImageVersion {
 		return nil, fmt.Errorf("%w: version %d", ErrState, img.Version)
 	}
 	return &img, nil

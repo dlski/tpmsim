@@ -176,6 +176,9 @@ func (s *TPM) checkAuthValue(c *cmdCtx, i int, h tpm2.TPMHandle, ent *entity) er
 	if c.requiresCommandPolicy(i) {
 		return wire.Errorf(tpm2.TPMRCAuthType, "tpmsim: policy required for protected role")
 	}
+	if h < pcrCount && ent.policyAvailable {
+		return wire.Errorf(tpm2.TPMRCAuthType, "tpmsim: this PCR group requires a policy session")
+	}
 	if c.cc == tpm2.TPMCCNVChangeAuth {
 		return wire.Errorf(tpm2.TPMRCAuthType, "tpmsim: NV_ChangeAuth requires a policy")
 	}

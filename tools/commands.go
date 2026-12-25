@@ -100,6 +100,7 @@ func readRegistry() []row {
 	auth := regexp.MustCompile(`auth:\s*\[\]int\{([^}]*)\}`)
 	platform := regexp.MustCompile(`platform:\s*true\b`)
 	mlkem := regexp.MustCompile(`mlkem:\s*true\b`)
+	policyExtensions := regexp.MustCompile(`policyExtensions:\s*true\b`)
 	digestCommands := regexp.MustCompile(`digestCommands:\s*true\b`)
 	var rows []row
 	before, registry, found := strings.Cut(string(src), "var commands =")
@@ -131,6 +132,8 @@ func readRegistry() []row {
 			profile = "ML-KEM"
 		} else if digestCommands.MatchString(body) {
 			profile = "Digest"
+		} else if policyExtensions.MatchString(body) {
+			profile = "Policy"
 		} else if platform.MatchString(body) {
 			profile = "Platform"
 		}

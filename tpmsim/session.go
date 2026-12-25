@@ -1,12 +1,11 @@
 package tpmsim
 
 import (
-	"github.com/dlski/tpmsim/tpmsim/internal/wire"
-
 	"crypto/hmac"
 	"encoding/binary"
 
 	tpmalg "github.com/dlski/tpmsim/tpmsim/internal/alg"
+	"github.com/dlski/tpmsim/tpmsim/internal/wire"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -33,8 +32,14 @@ func (s *TPM) entity(h tpm2.TPMHandle) (*entity, bool) {
 		tpm2.TPMRHPlatformNV, tpm2.TPMRHLockout, tpm2.TPMRHNull:
 		return s.hierarchyEntity(h)
 	}
-	if h>>24 == 0x00 && h < pcrCount {
-		return &entity{name: handleName(h)}, true
+	if h < pcrCount {
+		e := &entity{name: handleName(h)}
+		if s.profile.pcrAuthMember(h) {
+			e.auth = s.startup.pcr.auth
+			e.policy = s.device.pcrPolicy.Digest
+			e.policyAvailable = len(e.policy) != 0
+		}
+		return e, true
 	}
 	switch h >> 24 {
 	case 0x80, 0x81:

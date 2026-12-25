@@ -38,7 +38,7 @@ func cmdPolicyDuplicationSelect(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	// The duplication Name hash competes for the same policy restriction
 	// as cpHash, nameHash and templateHash. Check for conflicts before
 	// replacing either the hash or command code.
-	if len(ps.CPHash) != 0 || len(ps.Assertions.NameHash) != 0 || len(ps.Assertions.TemplateHash) != 0 {
+	if ps.hasHashRestriction() {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy duplication select state")
 	}
 	if ps.Command != 0 {

@@ -73,7 +73,7 @@ func cmdPolicySecret(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		if deadline != 0 && deadline < s.startup.sessionMS {
 			return nil, nil, wire.ParamError(tpm2.TPMRCExpired, 4)
 		}
-		if len(cpHashA) != 0 && (len(sess.Assertions.NameHash) > 0 || len(sess.Assertions.TemplateHash) > 0 || len(sess.CPHash) != 0 && !bytes.Equal(sess.CPHash, cpHashA)) {
+		if len(cpHashA) != 0 && sess.conflictsWithCPHash(cpHashA) {
 			return nil, nil, wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy command hash")
 		}
 		if len(cpHashA) != 0 {

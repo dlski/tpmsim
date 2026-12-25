@@ -164,6 +164,18 @@ func (s *TPM) capability(cap tpm2.TPMCap, property, count uint32) (data []byte, 
 		}
 		return w.Bytes(), false, nil
 
+	case tpm2.TPMCapPCRProperties:
+		if s.profile.platform {
+			return s.profile.pcrAuthProperties(property, count)
+		}
+		return []byte{0, 0, 0, 0}, false, nil
+
+	case tpm2.TPMCapAuthPolicies:
+		if s.profile.policyExtensions {
+			return s.authPolicyProperties(property, count)
+		}
+		return []byte{0, 0, 0, 0}, false, nil
+
 	case tpm2.TPMCapTPMProperties:
 		var w wire.Writer
 		var list []tpmProperty
@@ -469,4 +481,35 @@ func (s *TPM) platformProperties(props []tpmProperty) {
 		}
 		props[i].Value = uint32(n)
 	}
+}
+
+// A tagged policy is a permanent handle followed by a TPMT_HA. A hierarchy
+// without a policy still has an entry, with a NULL algorithm and no digest.
+func (s *TPM) authPolicyProperties(property, count uint32) ([]byte, bool, error) {
+	h := &s.device.hier
+	policies := []struct {
+		handle tpm2.TPMHandle
+		hash   tpm2.TPMAlgID
+		digest []byte
+	}{
+		{tpm2.TPMRHOwner, h.OwnerPolicyAlg, h.OwnerPolicy},
+		{tpm2.TPMRHLockout, h.LockoutPolicyAlg, h.LockoutPolicy},
+		{tpm2.TPMRHEndorsement, h.EndorsementPolicyAlg, h.EndorsementPolicy},
+		{tpm2.TPMRHPlatform, s.startup.hier.PlatformPolicyAlg, s.startup.hier.PlatformPolicy},
+	}
+	for len(policies) > 0 && uint32(policies[0].handle) < property {
+		policies = policies[1:]
+	}
+	n := min(count, uint32(len(policies)))
+	var out wire.Writer
+	out.U32(n)
+	for _, entry := range policies[:n] {
+		out.U32(uint32(entry.handle))
+		if len(entry.digest) == 0 {
+			entry.hash = tpm2.TPMAlgNull
+		}
+		out.U16(uint16(entry.hash))
+		out.Raw(entry.digest)
+	}
+	return out.Bytes(), int(n) < len(policies), nil
 }

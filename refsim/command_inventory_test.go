@@ -17,7 +17,7 @@ import (
 // TestCommandInventory compares advertised codes, including the vendor bit.
 // A shared code says nothing about supported parameter sets or command behavior.
 func TestCommandInventory(t *testing.T) {
-	device, err := tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands().Open()
+	device, err := tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands().WithPolicyExtensions().Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestCommandInventory(t *testing.T) {
 			wantAdded = append(wantAdded, 0x20000000) // Vendor_TCG_Test
 		}
 		slices.Sort(wantAdded)
-		wantOmitted := []uint32{0x1a5, 0x1a6, 0x1a7, 0x1a8}
+		wantOmitted := []uint32{0x19b, 0x19c, 0x1a5, 0x1a6, 0x1a7, 0x1a8}
 		if engine == "wolfTPM" {
 			wantOmitted = nil
 		}

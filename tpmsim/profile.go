@@ -43,7 +43,7 @@ func (p Profile) resolve() (deviceProfile, error) {
 		seedSize:        32,
 		minImageVersion: stateVersion,
 	}
-	if p.digestCommands || p.families.mlkem || p.families.mldsa {
+	if p.policyExtensions || p.digestCommands || p.families.mlkem || p.families.mldsa {
 		d.platform = true
 		d.defaultRevision = 185
 	}
@@ -63,6 +63,12 @@ func (p Profile) resolve() (deviceProfile, error) {
 		// Adding signing support preserves the seeded H-27 identity.
 		d.seedDomain = "tpmsim/mlkem/v1/"
 		d.minImageVersion = max(d.minImageVersion, mlkemImageVersion)
+	}
+	if d.platform && d.pcrAuthMask == 0 {
+		d.pcrAuthMask = 1<<20 | 1<<21 | 1<<22
+	}
+	if d.pcrAuthMask>>pcrCount != 0 {
+		return deviceProfile{}, fmt.Errorf("tpmsim: select at least one PCR in 0–23 for the authorization group")
 	}
 	if !p.nvBufferMaxExplicit {
 		d.nvBufferMax = maxNVBuffer

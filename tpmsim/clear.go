@@ -33,6 +33,7 @@ func cmdClear(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	}
 	d.seeds.Owner, d.proofs.Owner, d.proofs.Endorsement = owner, shProof, ehProof
 	d.hier = hierarchyState{}
+	s.startup.pcr.auth = nil
 	// Only the lockout credential is cleared among the two possible callers.
 	if c.handles[0] == tpm2.TPMRHLockout {
 		c.sessions[0].responseAuthValue = nil

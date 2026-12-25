@@ -141,6 +141,7 @@ type openConfig struct {
 // commands and startup rules can still change its contents.
 type persistentState struct {
 	allocation   pcrAllocation
+	pcrPolicy    pcrPolicy
 	hier         hierarchyState
 	daConfig     daParameters
 	persistent   map[tpm2.TPMHandle]*object

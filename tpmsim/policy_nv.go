@@ -11,7 +11,7 @@ import (
 )
 
 // policyCompareOperand parses TPM2B_OPERAND, offset and TPM_EO, the parameter
-// layout shared by PolicyNV and PolicyCounterTimer. OperandB may be at most
+// prefix shared by PolicyNV, PolicyCounterTimer and PolicyCapability. OperandB may be at most
 // sizeof(TPMU_HA) bytes; each malformed field blames its own parameter.
 func policyCompareOperand(c *cmdCtx) ([]byte, uint16, tpm2.TPMEO, error) {
 	if c.p.Remaining() < 2 {
@@ -36,9 +36,6 @@ func policyCompareOperand(c *cmdCtx) ([]byte, uint16, tpm2.TPMEO, error) {
 	if !policy.ValidOperation(operation) {
 		return nil, 0, 0, wire.ParamError(tpm2.TPMRCValue, 3)
 	}
-	if err := c.endParameters(); err != nil {
-		return nil, 0, 0, err
-	}
 	return operandB, offset, operation, nil
 }
 
@@ -49,6 +46,9 @@ func policyCompareOperand(c *cmdCtx) ([]byte, uint16, tpm2.TPMEO, error) {
 func cmdPolicyNV(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	operandB, offset, operation, err := policyCompareOperand(c)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
 	ps, err := c.policySession(&s.startup.sessions)
@@ -187,6 +187,9 @@ func policyTimeInfo(s *TPM) []byte {
 func cmdPolicyCounterTimer(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	operandB, offset, operation, err := policyCompareOperand(c)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.endParameters(); err != nil {
 		return nil, nil, err
 	}
 	ps, err := c.policySession(&s.startup.sessions)

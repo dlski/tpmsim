@@ -251,6 +251,19 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 		{"Platform commands", yesNo(p.PlatformCommands, "On", "Off")},
 		{"NV_Read offset past end", yesNo(p.NVReadOffsetRangeError, "TPM_RC_NV_RANGE", "TPM_RC_VALUE")},
 	}}
+	if p.PolicyExtensions {
+		profile.Facts = append(profile.Facts, [2]string{"PolicyCapability and PolicyParameters", "On"})
+	}
+	if p.PCRAuthMask != 0 {
+		var indices []string
+		for i := range lim.PCRCount {
+			if p.PCRAuthMask&(1<<i) != 0 {
+				indices = append(indices, strconv.Itoa(i))
+			}
+		}
+		profile.Facts = append(profile.Facts, [2]string{"PCR authorization group", strings.Join(indices, ", ")},
+			[2]string{"PCR policy", yesNo(len(s.Persistent.PCRPolicy) > 0, "Required", "Unset")})
+	}
 	if p.DigestCommands {
 		profile.Facts = append(profile.Facts, [2]string{"Digest commands", "On"})
 	}

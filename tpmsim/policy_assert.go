@@ -19,8 +19,20 @@ type policyAssertions struct {
 	PPRequired     bool
 	NameHash       []byte
 	TemplateHash   []byte
+	ParameterHash  []byte
 	NVWritten      bool
 	NVWrittenState bool
+}
+
+// Part 3 §§23.13–14, 23.21 and 23.24 share one restriction slot.
+// A repeated cpHash can only reuse the identical cpHash.
+func (ps *session) hasHashRestriction() bool {
+	a := ps.Assertions
+	return len(ps.BindName) != 0 || len(ps.CPHash) != 0 || len(a.NameHash) != 0 || len(a.TemplateHash) != 0 || len(a.ParameterHash) != 0
+}
+
+func (ps *session) conflictsWithCPHash(hash []byte) bool {
+	return ps.hasHashRestriction() && !bytes.Equal(ps.CPHash, hash)
 }
 
 // extendPolicyAssertion updates the session digest. Commit the corresponding
@@ -54,8 +66,7 @@ func cmdPolicyCpHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if len(cpHash) != tpmalg.DigestSize(ps.Hash) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 1)
 	}
-	if len(ps.Assertions.NameHash) != 0 || len(ps.Assertions.TemplateHash) != 0 ||
-		(len(ps.CPHash) != 0 && !bytes.Equal(ps.CPHash, cpHash)) {
+	if ps.conflictsWithCPHash(cpHash) {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy cpHash")
 	}
 	if err := extendPolicyAssertion(ps, tpm2.TPMCCPolicyCpHash, cpHash); err != nil {
@@ -84,7 +95,7 @@ func cmdPolicyNameHash(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if len(nameHash) != tpmalg.DigestSize(ps.Hash) {
 		return nil, nil, wire.ParamError(tpm2.TPMRCSize, 1)
 	}
-	if len(ps.CPHash) != 0 || len(ps.Assertions.NameHash) != 0 || len(ps.Assertions.TemplateHash) != 0 {
+	if ps.hasHashRestriction() {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy nameHash")
 	}
 	if err := extendPolicyAssertion(ps, tpm2.TPMCCPolicyNameHash, nameHash); err != nil {
@@ -114,7 +125,7 @@ func cmdPolicyTemplate(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 		if !bytes.Equal(ps.Assertions.TemplateHash, templateHash) {
 			return nil, nil, wire.ParamError(tpm2.TPMRCValue, 1)
 		}
-	} else if len(ps.CPHash) != 0 || len(ps.Assertions.NameHash) != 0 {
+	} else if ps.hasHashRestriction() {
 		return nil, nil, wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy templateHash")
 	}
 	if len(templateHash) != tpmalg.DigestSize(ps.Hash) {

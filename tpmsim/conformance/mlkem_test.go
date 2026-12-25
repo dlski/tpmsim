@@ -196,9 +196,9 @@ func TestMLKEMBuilder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		count := 96
+		count := 98
 		if on {
-			count = 98
+			count = 100
 			if got := tpmPropertyValue(t, d, 0x131); got != 2 {
 				t.Fatalf("TPM_PT_ML_PARAMETER_SETS = %#x", got)
 			}

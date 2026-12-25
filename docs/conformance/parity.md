@@ -1,20 +1,16 @@
 # Command parity evidence
 
-Use this table to answer *what did we actually compare?* The [command directory](../tcg/commands.md) gives the profile, TCG Part 3 clause and implementation for the same rows. The [scope notes](README.md) explain profile limits and the [reference guide](../../refsim/README.md) gives the commands to reproduce a result.
+Each row names one executable comparison and its scope. Of **98 platform commands**, 83 match the stated checks on Microsoft and swtpm. The other 15 have a documented difference on at least one peer. The six optional commands run against wolfTPM fwTPM. These counts describe the tested inputs and builds.
 
-See the [command inventory](command-inventory.md) for missing codes and the builds that advertise them.
+For example, the PCR setters exist on all three platform devices. The tested swtpm reports no eligible registers, so it refuses a change that the other two accept.
 
-All 96 platform commands have a case on both software references. 83 have matching outcomes for the stated checks and 13 have [documented differences](README.md#differences-by-command). The enrollment profile retains a separate NV write response. The counts apply to the tested builds and scenarios. The four optional commands have a separate [wolfTPM comparison](fwtpm.md) covering [ML-KEM](../architecture/mlkem.md#evidence) and [digest commands](../architecture/digest.md#evidence). The same peer exercises selected [ML-DSA-65](../architecture/mldsa.md) paths on existing commands. [OpenSSL quote verification](../../refsim/mldsa_openssl_test.go) checks signature interoperability. The platform counts include the disabled-issuer case for Sign.
-
-The [parameter boundary comparison](../../refsim/parameter_end_test.go) also covers eight commands and a GetCapability control on both references. See the [fwTPM difference](fwtpm.md).
+[Command definitions](../tcg/commands.md) · [Differences](README.md#differences-by-command) · [Missing codes](command-inventory.md) · [Peer setup](../../refsim/README.md) · [wolfTPM results](fwtpm.md)
 
 | Evidence | Meaning |
 |---|---|
 | Both | The named case runs on tpmsim, Microsoft and swtpm. The row identifies any steps limited to one engine. |
-| Microsoft | The case runs on tpmsim and the Microsoft software TPM. |
 | Different | The case runs on both references. The row or its linked comparison records a difference in a field, supported input or response code. |
 | wolfTPM | The named case runs on tpmsim and the pinned fwTPM build. See linked results for differences. |
-| Local | A Go test exercises this behavior. An independent TPM comparison is still open for this row. |
 
 Each row names one primary test. A case may compare a return code, a host calculation, a public value or a later effect. Success applies only to the stated case. For example, an accepted protected command says nothing about every authorization combination. In migration tests the receiving device shares its public area and the sender returns the wrapped duplicate and encrypted seed. Each engine keeps its own storage keys, nonces and opaque contexts.
 
@@ -72,6 +68,8 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_PCR_Event` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | Check PCR 16 value and counter delta (4 or 0). The typed client omits the returned digest list. |
 | `TPM2_PCR_Read` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | Compare selected bank, indices and digest order. Initial counters are 21 or 20. |
 | `TPM2_PCR_Allocate` | Different | [TestBankAllocationResetActivation](../../refsim/bank_allocation_test.go#L201) | Remove two banks at reset. Disabled banks are absent or zero-masked. TestBankAllocationSHA256 checks the required bank. |
+| `TPM2_PCR_SetAuthPolicy` | Different | [TestPCRGroupCommands](../../refsim/policy_extensions_test.go#L16) | Install a group policy, refuse a direct password and remove the policy. The tested swtpm has no eligible PCRs. |
+| `TPM2_PCR_SetAuthValue` | Different | [TestPCRGroupCommands](../../refsim/policy_extensions_test.go#L16) | Change the credential through PCR 20 and use it through PCR 21. The tested swtpm rejects the setter. |
 | `TPM2_PCR_Reset` | Different | [TestPCRStateWorkflow](../../refsim/pcr_state_test.go#L40) | Check PCR 16 clearing and counter delta (1 or 0). Refusing PCR 7 at locality zero preserves state. |
 | `TPM2_PolicySigned` | Both | [TestSignedPolicyTicket](../../refsim/signed_policy_test.go#L93) | Check the nonce-bound authorization, digest and nonempty AUTH_SIGNED ticket. |
 | `TPM2_PolicySecret` | Both | [TestMeasuredUnseal](../../refsim/reauth_test.go#L76) | Use endorsement authorization with a PCR assertion to release sealed data. Negative expiration tickets remain outside this profile. |
@@ -93,6 +91,8 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_PolicyNvWritten` | Both | [TestPolicyRestrictions](../../refsim/restrictions_test.go#L10) | Set the written assertion then reject the opposite value at parameter 1 without mutation. |
 | `TPM2_PolicyTemplate` | Different | [TestPolicyRestrictions](../../refsim/restrictions_test.go#L10) | After NameHash, tpmsim and Microsoft reject Template. The tested swtpm accepts it and extends the digest. All reject the reverse order. |
 | `TPM2_PolicyAuthorizeNV` | Both | [TestNVPolicyDecisions](../../refsim/nv_policy_test.go#L60) | Match an NV-stored SHA-256 policy. An unapproved session retains its previous digest. |
+| `TPM2_PolicyCapability` | wolfTPM | [TestFWTPMPolicy](../../refsim/policy_extensions_test.go#L82) | Compare the manufacturer value, then check the trial and real policy digests and a mismatch. |
+| `TPM2_PolicyParameters` | wolfTPM | [TestFWTPMPolicy](../../refsim/policy_extensions_test.go#L82) | Check trial and real digests and refusal of a repeated pHash. Authorization is also tested locally. |
 | `TPM2_CreatePrimary` | Both | [TestCreatePrimary](../../refsim/diff_test.go#L313) | Compare RSA and ECC EK creation data and creation hash. |
 | `TPM2_HierarchyControl` | Both | [TestHierarchyLifecycle](../../refsim/hierarchy_test.go#L13) | Disable owner primaries and restore owner access with platform authority. |
 | `TPM2_SetPrimaryPolicy` | Both | [TestApprovedOwnerPolicy](../../refsim/owner_policy_test.go#L19) | Install the signing authority policy for the owner and exercise it with EvictControl. |
@@ -108,7 +108,7 @@ Run `make test` for local checks and `make test-swtpm` for the full reference se
 | `TPM2_ReadClock` | Both | [TestLifecycleParity](../../refsim/lifecycle_test.go#L21) | Check Safe, resetCount and restartCount. Elapsed milliseconds vary by device. |
 | `TPM2_ClockSet` | Both | [TestPlatformControlsClockSet](../../refsim/platform_controls_test.go#L136) | Check forward movement, lower bound and handle selection. Refused changes preserve monotonicity. |
 | `TPM2_ClockRateAdjust` | Both | [TestPlatformControlsClockRateAdjust](../../refsim/platform_controls_test.go#L174) | Check adjustment codes, invalid rate and authority, and monotonic clock readings. No drift measurement. |
-| `TPM2_GetCapability` | Different | [TestCommandAttributeParity](../../refsim/command_attributes_test.go#L93) | Compare all 96 platform attribute words across different command inventories. See [framing](../../refsim/capability_parameter_end_test.go), [fixed properties](../../refsim/diff_test.go) and [NV inventory](README.md#nv-handle-visibility). |
+| `TPM2_GetCapability` | Different | [TestCommandAttributeParity](../../refsim/command_attributes_test.go#L93) | Compare all 98 platform attribute words across different command inventories. See [framing](../../refsim/capability_parameter_end_test.go), [fixed properties](../../refsim/diff_test.go) and [NV inventory](README.md#nv-handle-visibility). |
 | `TPM2_TestParms` | Different | [TestPlatformControlsTestParms](../../refsim/platform_controls_test.go#L205) | Compare RSA sizes and P-224 support. Check common RSA-2048, P-256 and invalid type cases. |
 | `TPM2_NV_DefineSpace` | Both | [TestNVStateTrajectory](../../refsim/nv_state_test.go#L15) | Define an ordinary index and inspect its initial public area. [Canonical credentials](../../refsim/nv_auth_normalization_test.go) and [property counts](../../refsim/variable_nv_inventory_test.go) are checked separately. |
 | `TPM2_NV_UndefineSpace` | Both | [TestNVStateTrajectory](../../refsim/nv_state_test.go#L15) | Verify that public lookup fails after removal. |

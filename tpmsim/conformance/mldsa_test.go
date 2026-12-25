@@ -141,7 +141,7 @@ func TestMLDSAEnrollment(t *testing.T) {
 		kem      bool
 		sets     uint32
 		commands uint32
-	}{{"ECC", false, 16, 96}, {"H27", true, 18, 98}} {
+	}{{"ECC", false, 16, 98}, {"H27", true, 18, 100}} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := dsaDevice(t, tc.kem)
 			tr := d.Transport()

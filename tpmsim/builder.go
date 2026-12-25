@@ -7,12 +7,14 @@ import "fmt"
 // return a changed copy.
 type Profile struct {
 	platform               bool
+	pcrAuthMask            uint32
 	nvBufferMax            int
 	nvBufferMaxExplicit    bool
 	nvReadOffsetRangeError bool
 
-	families       keyFamilies
-	digestCommands bool
+	families         keyFamilies
+	digestCommands   bool
+	policyExtensions bool
 }
 
 // DefaultProfile returns the enrollment defaults: a 1024-byte NV transfer limit.
@@ -28,6 +30,26 @@ func DefaultProfile() Profile {
 // keeps its original signer encoding and its 24 commands.
 func (p Profile) WithPlatformCommands() Profile {
 	p.platform = true
+	return p
+}
+
+// WithPCRAuthGroup enables the platform commands and selects one shared
+// authorization and policy group. The default group covers PCRs 20–22.
+// Use PCR 23 for a resettable register at locality zero. Open rejects an
+// empty group or an index outside 0–23. Reopen a saved policy with the same group.
+func (p Profile) WithPCRAuthGroup(indices ...int) Profile {
+	p.platform = true
+	p.pcrAuthMask = 0
+	for _, index := range indices {
+		if index < 0 || index >= pcrCount {
+			p.pcrAuthMask = 0
+			break
+		}
+		p.pcrAuthMask |= 1 << index
+	}
+	if p.pcrAuthMask == 0 {
+		p.pcrAuthMask = 1 << pcrCount // invalid explicit group
+	}
 	return p
 }
 
@@ -61,8 +83,9 @@ type Builder struct {
 	traceBuffer int
 
 	// Apply at Open so a later Profile call preserves the opt-in.
-	families       keyFamilies
-	digestCommands bool
+	families         keyFamilies
+	digestCommands   bool
+	policyExtensions bool
 }
 
 // NewBuilder returns a builder configured with the enrollment defaults.
@@ -105,6 +128,13 @@ func (b *Builder) WithDigestCommands() *Builder {
 	return b
 }
 
+// WithPolicyExtensions enables platform commands and the v185
+// PolicyCapability and PolicyParameters assertions.
+func (b *Builder) WithPolicyExtensions() *Builder {
+	b.policyExtensions = true
+	return b
+}
+
 // Inspect enables read-only snapshots for subsequent Opens. Observation is
 // off by default; a TPM opened without it returns inspect.ErrDisabled from
 // Snapshot.
@@ -127,6 +157,7 @@ func (b *Builder) Open() (*TPM, error) {
 	profile := b.profile
 	profile.families = b.families
 	profile.digestCommands = b.digestCommands
+	profile.policyExtensions = b.policyExtensions
 	opts := append([]Option(nil), b.opts...)
 	traceCap := 0
 	observe := b.inspect

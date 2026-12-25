@@ -69,8 +69,7 @@ func policyAuthCheck(s *TPM, sess *session, nonceTPM, cpHashA []byte, authTimeou
 		if len(cpHashA) != tpmalg.DigestSize(sess.Hash) {
 			return wire.ParamError(tpm2.TPMRCSize, 2)
 		}
-		if len(sess.Assertions.NameHash) != 0 || len(sess.Assertions.TemplateHash) != 0 ||
-			(len(sess.CPHash) != 0 && !bytes.Equal(sess.CPHash, cpHashA)) {
+		if sess.conflictsWithCPHash(cpHashA) {
 			return wire.Errorf(tpm2.TPMRCCPHash, "tpmsim: conflicting policy command hash")
 		}
 	}

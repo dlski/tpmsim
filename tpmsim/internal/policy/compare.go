@@ -62,7 +62,7 @@ func signedCompareB(a, b []byte) int {
 }
 
 // Compare evaluates A <operation> B for all TPM_EO byte comparisons.
-// opA is the NV or time slice and opB is the supplied operand.
+// opA is the selected property, NV or time slice. opB is the supplied operand.
 func Compare(operation tpm2.TPMEO, opA, opB []byte) bool {
 	switch operation {
 	case tpm2.TPMEOEq:

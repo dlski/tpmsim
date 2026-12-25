@@ -72,9 +72,11 @@ func (s *TPM) snapshotLocked() inspect.Snapshot {
 			NVBufferMax:            s.profile.nvBufferMax,
 			NVReadOffsetRangeError: s.profile.nvReadOffsetRangeError,
 
-			DigestCommands: s.profile.digestCommands,
-			MLKEM:          s.profile.families.mlkem,
-			MLDSA:          s.profile.families.mldsa,
+			DigestCommands:   s.profile.digestCommands,
+			PolicyExtensions: s.profile.policyExtensions,
+			PCRAuthMask:      s.profile.pcrAuthMask,
+			MLKEM:            s.profile.families.mlkem,
+			MLDSA:            s.profile.families.mldsa,
 		},
 		Limits: inspect.Limits{
 			NVBufferMax:     s.profile.nvBufferMax,
@@ -163,6 +165,8 @@ func (s *TPM) snapshotLocked() inspect.Snapshot {
 		})
 	}
 
+	snap.Persistent.PCRPolicyHash = uint16(s.device.pcrPolicy.Hash)
+	snap.Persistent.PCRPolicy = inspectBytes(s.device.pcrPolicy.Digest)
 	snap.Startup.Objects = inspectObjects(s.startup.objects.all(), s.startup.objects.count())
 	snap.Persistent.Objects = inspectObjects(maps.Values(s.device.persistent), len(s.device.persistent))
 	snap.Startup.Sessions = make([]inspect.Session, 0, s.startup.sessions.count())
@@ -174,7 +178,7 @@ func (s *TPM) snapshotLocked() inspect.Snapshot {
 			Hash:     uint16(sess.Hash),
 			Auditing: sess.Audit.Active, ExclusiveAudit: sess.Audit.Active && s.startup.exclusiveAudit == auditSessionKey(sess),
 			RequiresPassword: sess.Assertions.Password, RequiresAuthValue: sess.Assertions.AuthValue,
-			HasNameHash: len(sess.Assertions.NameHash) > 0, HasTemplateHash: len(sess.Assertions.TemplateHash) > 0,
+			HasParameterHash: len(sess.Assertions.ParameterHash) > 0, HasNameHash: len(sess.Assertions.NameHash) > 0, HasTemplateHash: len(sess.Assertions.TemplateHash) > 0,
 			RequiresPhysicalPresence: sess.Assertions.PPRequired,
 			Locality:                 sess.Assertions.Locality, ChecksNVWritten: sess.Assertions.NVWritten, NVWritten: sess.Assertions.NVWrittenState,
 			PolicyDigest: inspectBytes(sess.Digest), CommandCode: uint32(sess.Command), PCRCounter: sess.PCRCounter, HasCPHash: len(sess.CPHash) > 0, HasDeadline: sess.deadlineMS != 0, SymmetricBits: sess.AESBits, Bound: len(sess.BindName) > 0,

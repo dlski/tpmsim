@@ -296,7 +296,11 @@ func TestDeviceFactGroups(t *testing.T) {
 	s.Startup.PlatformEnabled = true
 	s.Startup.PlatformNVEnabled = false
 	s.Instance.Profile = inspect.Profile{NVBufferMax: 768, PlatformCommands: true, MLDSA: true, DigestCommands: true}
+	s.Instance.Profile.PolicyExtensions = true
+	s.Instance.Profile.PCRAuthMask = 1<<16 | 1<<23
+	s.Instance.Limits.PCRCount = 24
 	s.Instance.Limits.MaxCommandSize = 4096
+	s.Persistent.PCRPolicy = make([]byte, 32)
 	for _, disabled := range []bool{false, true} {
 		s.Persistent.ClearDisabled = disabled
 		s.Instance.Profile.NVReadOffsetRangeError = disabled
@@ -314,9 +318,12 @@ func TestDeviceFactGroups(t *testing.T) {
 			"Hierarchies/Owner": "On", "Hierarchies/Endorsement": "Off",
 			"Hierarchies/Platform": "On", "Hierarchies/Platform NV": "Off",
 			"Hierarchies/Clear command": clear, "Profile/Platform commands": "On",
-			"Profile/Digest commands": "On",
-			"Profile/ML-DSA-65":       "On",
-			"Profile/NV buffer max":   "768 bytes", "Profile/NV_Read offset past end": offset,
+			"Profile/Digest commands":                       "On",
+			"Profile/PolicyCapability and PolicyParameters": "On",
+			"Profile/PCR authorization group":               "16, 23",
+			"Profile/PCR policy":                            "Required",
+			"Profile/ML-DSA-65":                             "On",
+			"Profile/NV buffer max":                         "768 bytes", "Profile/NV_Read offset past end": offset,
 			"Limits/Command size": "4096 bytes",
 		} {
 			if got[key] != want {

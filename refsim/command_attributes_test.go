@@ -95,8 +95,8 @@ func TestCommandAttributeParity(t *testing.T) {
 	// commands are allowed. Every platform word must match in full.
 	// A -run filter may select just one reference. Always build its baseline.
 	platformWords := commandAttributesReadAll(t, stateEngine(t, "platform"), 7)
-	if len(platformWords) != 96 {
-		t.Fatalf("platform advertised %d commands, want 96", len(platformWords))
+	if len(platformWords) != 98 {
+		t.Fatalf("platform advertised %d commands, want 98", len(platformWords))
 	}
 	for _, engine := range stateEngines() {
 		if engine == "platform" {

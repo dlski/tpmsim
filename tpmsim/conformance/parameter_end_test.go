@@ -12,6 +12,7 @@ import (
 	"github.com/dlski/tpmsim/tpmsim/digest"
 	"github.com/dlski/tpmsim/tpmsim/inspect"
 	"github.com/dlski/tpmsim/tpmsim/mlkem768"
+	"github.com/dlski/tpmsim/tpmsim/policy"
 	"github.com/google/go-tpm/tpm2"
 )
 
@@ -112,7 +113,7 @@ func parameterEndDecryptTemplate(alg tpm2.TPMAlgID) tpm2.TPMTPublic {
 // change. A new command fails here until it has a successful exchange below.
 func TestEveryCommandRefusesTrailingParameter(t *testing.T) {
 	now := time.Unix(1800000000, 0)
-	s, err := tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands().Trace(8).With(
+	s, err := tpmsim.NewBuilder().WithMLKEM().WithMLDSA().WithDigestCommands().WithPolicyExtensions().Trace(8).With(
 		tpmsim.WithSeed([]byte("parameter end")),
 		tpmsim.WithClock(func() time.Time { return now }),
 		tpmsim.WithMaxObjects(32), tpmsim.WithMaxSessions(48),
@@ -332,6 +333,8 @@ func (p *parameterEndProbe) pcrs() []byte {
 	p.call(tpm2.TPMCCPCREvent, probeHandles{16}, pw, signedB2([]byte("event")))
 	selection := append(append(probeU32(1), sha...), 3, 1, 0, 0)
 	p.call(tpm2.TPMCCPCRRead, nil, nil, selection)
+	p.call(tpm2.TPMCCPCRSetAuthPolicy, probeHandles{platform}, pw, []byte{0, 0}, probeU16(uint16(tpm2.TPMAlgNull)), probeU32(20))
+	p.call(tpm2.TPMCCPCRSetAuthValue, probeHandles{20}, pw, signedB2([]byte("group")))
 	p.call(tpm2.TPMCCPCRReset, probeHandles{16}, pw)
 	// Allocation takes effect at the next reset.
 	p.call(tpm2.TPMCCPCRAllocate, probeHandles{platform}, pw, append(probeU32(1), sha...), []byte{3, 0xff, 0xff, 0xff})
@@ -403,6 +406,8 @@ func (p *parameterEndProbe) policyAssertions(parent tpm2.TPM2BName, selection []
 
 	// Each conflicting restriction gets its own session.
 	p.call(tpm2.TPMCCPolicyPCR, probeHandles{p.policySession()}, nil, empty, selection)
+	p.must(policy.Capability(p, p.policySession(), tpm2.TPMCapTPMProperties, uint32(tpm2.TPMPTManufacturer), 4, tpm2.TPMEOEq, []byte("SIMU")))
+	p.must(policy.Parameters(p, p.policySession(), zero))
 	p.call(tpm2.TPMCCPolicyLocality, probeHandles{p.policySession()}, nil, []byte{1})
 	p.call(tpm2.TPMCCPolicyCounterTimer, probeHandles{p.policySession()}, nil, empty, probeU16(0), probeU16(uint16(tpm2.TPMEOEq)))
 	p.call(tpm2.TPMCCPolicyPhysicalPresence, probeHandles{p.policySession()}, nil)
@@ -474,8 +479,8 @@ func (p *parameterEndProbe) checkCoverage() {
 	p.must(err)
 	list, err := rsp.CapabilityData.Data.Command()
 	p.must(err)
-	if rsp.MoreData || len(list.CommandAttributes) != 100 {
-		p.t.Fatalf("command list: more=%t count=%d, want all 100", rsp.MoreData, len(list.CommandAttributes))
+	if rsp.MoreData || len(list.CommandAttributes) != 104 {
+		p.t.Fatalf("command list: more=%t count=%d, want all 104", rsp.MoreData, len(list.CommandAttributes))
 	}
 	for _, attr := range list.CommandAttributes {
 		cc := tpm2.TPMCC(attr.CommandIndex)

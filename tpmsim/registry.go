@@ -43,9 +43,10 @@ type command struct {
 	nvCommand bool
 	nvIndex   func(handles []tpm2.TPMHandle, params []byte) tpm2.TPMHandle
 
-	platform       bool
-	mlkem          bool
-	digestCommands bool
+	platform         bool
+	mlkem            bool
+	digestCommands   bool
+	policyExtensions bool
 }
 
 func (c command) role(index int) authRole {
@@ -57,7 +58,7 @@ func (c command) role(index int) authRole {
 
 func (c command) enabled(p deviceProfile) bool {
 	return (!c.platform || p.platform) && (!c.mlkem || p.families.mlkem) &&
-		(!c.digestCommands || p.digestCommands)
+		(!c.digestCommands || p.digestCommands) && (!c.policyExtensions || p.policyExtensions)
 }
 
 func commandName(cc tpm2.TPMCC) string {
@@ -400,6 +401,19 @@ var commands = map[tpm2.TPMCC]command{
 		writesNV: true,
 		run:      cmdPCRAllocate,
 	},
+	// §22.6
+	tpm2.TPMCCPCRSetAuthPolicy: {
+		name: "TPM2_PCR_SetAuthPolicy", platform: true,
+		handles: 1, auth: []int{0}, protection: decryptParam,
+		writesNV: true,
+		run:      cmdPCRSetAuthPolicy,
+	},
+	// §22.7
+	tpm2.TPMCCPCRSetAuthValue: {
+		name: "TPM2_PCR_SetAuthValue", platform: true,
+		handles: 1, auth: []int{0}, protection: decryptParam,
+		run: cmdPCRSetAuthValue,
+	},
 	// §22.8
 	tpm2.TPMCCPCRReset: {
 		name: "TPM2_PCR_Reset", platform: true,
@@ -548,6 +562,18 @@ var commands = map[tpm2.TPMCC]command{
 		sessionHandle: 3,
 		nvIndex:       nvIndexHandle,
 		run:           cmdPolicyAuthorizeNV,
+	},
+	// §23.23
+	wire.CCPolicyCapability: {
+		name: "TPM2_PolicyCapability", platform: true, policyExtensions: true,
+		handles: 1, sessionHandle: 1, protection: decryptParam,
+		run: cmdPolicyCapability,
+	},
+	// §23.24
+	wire.CCPolicyParameters: {
+		name: "TPM2_PolicyParameters", platform: true, policyExtensions: true,
+		handles: 1, sessionHandle: 1, protection: decryptParam,
+		run: cmdPolicyParameters,
 	},
 	// §24.1
 	tpm2.TPMCCCreatePrimary: {

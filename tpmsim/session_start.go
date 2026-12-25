@@ -90,9 +90,11 @@ func cmdStartAuthSession(s *TPM, c *cmdCtx) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if sessType == tpm2.TPMSEHMAC && bound {
+	if bound {
 		sess.BindName = bindName
-		sess.BindAuth = bindAuth
+		if sessType == tpm2.TPMSEHMAC {
+			sess.BindAuth = bindAuth
+		}
 	}
 	if len(salt) != 0 || bound {
 		sess.SessionKey = tpm2.KDFa(hash, concat(bindAuth, salt), "ATH", nonceTPM, nonceCaller, hash.Size()*8)
