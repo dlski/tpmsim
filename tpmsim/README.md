@@ -1,45 +1,59 @@
 # tpmsim library
 
-This directory is the complete `github.com/dlski/tpmsim/tpmsim` Go module. It runs in process without cgo, a server or a physical TPM. Use synthetic data and trusted state images.
+This Go module runs a TPM 2.0 in process. Give your client `device.Transport()`. The transport accepts TPM command bytes and returns TPM responses. The code below uses the package `github.com/dlski/tpmsim/tpmsim`.
 
-```sh
-GOWORK=off CGO_ENABLED=0 go test ./...
-GOWORK=off go test -run '^Example' .
+```go
+profile := tpmsim.DefaultProfile().WithPlatformCommands()
+device, err := tpmsim.NewBuilder().Profile(profile).Trace(64).Open()
+if err != nil {
+    return err
+}
+defer device.Close()
+tr := device.Transport()
 ```
 
-Start with the [examples](example_test.go) for a PCR read and a command trace. [Open](lifecycle.go) selects the enrollment profile. [Builder](builder.go) adds platform commands, inspection and history. Tests can use [tpmsimtest.New](tpmsimtest/new.go) for automatic cleanup.
+`tpmsim.Open()` gives you the smaller enrollment device. For file-backed persistence, check the error from `Close`. Use `Inspect()` for public snapshots or `Trace(n)` to retain the last n commands as well.
 
 ## Test fixtures
 
-[Runnable scenarios](tpmsimtest/README.md) cover measured boot, PCR policy, a loaded key, retries, vendor trust and NV state. Use `tpmsimtest.NewVendor` for a fresh root and intermediate issuer. Reuse its option to manufacture several devices, or use `tpmsimtest.Checkpoint` to fork one provisioned device.
+- `tpmsimtest.New(t)` and `NewPlatform(t)` close each device at cleanup.
+- `NewVendor` makes a root certificate and an option for issuing device certificates. Reuse the option for several devices with one trusted root.
+- `Checkpoint` saves persistent keys, certificates and nonvolatile (NV) data. Close first for an orderly boot. A running checkpoint without a shutdown marker reopens with an unsafe clock. An existing `WithStatePath` file takes priority.
+- Reopen with the same profile and key families. Use ordinary commands to load transient keys, start sessions and measure boot events. `MeasureSHA256` accepts raw events in order. Pass existing digests directly to `PCRExtend`.
 
-| Before opening | After opening |
-|---|---|
-| Restore the identity, certificates, persistent keys and NV contents. Supply the original profile, key families and desired clock. | Extend PCRs, load transient objects and start fresh sessions through `device.Transport()`. These commands appear in an enabled trace. |
+Keep images and checkpoints private. They include secret keys and can include a test issuer's signing key.
 
-A checkpoint follows [State](lifecycle.go) and [WithState](api.go). An existing `WithStatePath` file takes priority. Use `tpmsimtest.NewPlatform` for `EvictControl` and `ReadClock`. Close before capturing an orderly image. A running device captured without a shutdown marker starts up as after power loss with an unsafe clock. Images and checkpoints include private keys, including the test issuer's signer. Keep them within trusted tests.
+## PCR authorization
 
-## Optional ML-KEM-768
+`tpmsim.DefaultProfile().WithPCRAuthGroup(16, 23)` gives registers 16 and 23 one shared password and policy. Pass this profile to `Profile` above. The standard platform group covers 20–22. Choose 23 to test reset at the normal application locality.
 
-`tpmsim.NewBuilder().WithMLKEM().Open()` enables the platform commands, `TPM2_Encapsulate` and `TPM2_Decapsulate`. Manufacture adds an H-27 endorsement certificate by default. Reopen saved images with the same option. The [mlkem768 package](mlkem768/public.go) provides the templates and wire types for go-tpm. Use `mlkem768.Parse` to read the public area and [the command helpers](mlkem768/commands.go) for the two exchanges. Keep the returned shared secret private.
+```go
+err = policy.SetPCRAuthValue(tr, 16, nil, []byte("test"))
+if err != nil {
+    return err
+}
+_, err = (tpm2.PCRReset{PCRHandle: tpm2.AuthHandle{
+    Handle: 23, Auth: tpm2.PasswordAuth([]byte("test")),
+}}).Execute(tr)
+```
 
-## Optional ML-DSA-65
+Import `github.com/dlski/tpmsim/tpmsim/policy` and `github.com/google/go-tpm/tpm2` for this example. A nil authorization uses the empty password. The group password clears on a fresh startup. `policy.SetPCRAuthPolicy` sets a persistent policy using platform authorization. While it is set, the group requires a matching policy session. Reopen with the same group.
 
-`tpmsim.NewBuilder().WithMLDSA().Open()` enables restricted ML-DSA-65 attestation keys. Add `WithMLKEM()` for H-27 activation. [Create a template](mldsa65/public.go) with `mldsa65.Template().TPM2B()`, then use [mldsa65.Quote](mldsa65/attest.go) and `Public.Verify`. Verify the challenge and PCR claims separately. Reopen v7 images with the same family selection. See [the full guide](../docs/architecture/mldsa.md) for scope and examples.
+## Optional features
 
-Use `mldsa65.NVCertify` with separate signer and read authorizations. See the [response size and retry examples](../docs/conformance/mldsa-diagnostics.md).
+Chain options on `NewBuilder()` before `Open()`. Each enables the platform commands.
 
-## Optional v185 digest commands
-
-`tpmsim.NewBuilder().WithDigestCommands().Open()` adds SignDigest and VerifyDigestSignature for fixed-scheme RSASSA, RSAPSS and ECDSA. The [digest package](digest/digest.go) sends these commands and submits a verified ticket to PolicyAuthorize. [Walk through one approval](../docs/architecture/digest.md).
+| Option | Client package | What it adds |
+|---|---|---|
+| `WithPolicyExtensions()` | `policy` | `Capability` checks a property now. `Parameters` restricts a later command to a specified command code and parameter hash. |
+| `WithDigestCommands()` | `digest` | Sign or verify a digest with fixed-scheme RSA or ECDSA keys. Verification returns a ticket for policy approval. |
+| `WithMLKEM()` | `mlkem768` | Encapsulate and decapsulate a shared secret. New devices get an H-27 endorsement certificate by default. |
+| `WithMLDSA()` | `mldsa65` | Create restricted attestation keys. After checking a quote signature, verify the challenge and PCR claims separately. |
 
 ## Follow one command
 
-1. [Transport](transport.go) locks the device. [Dispatch](dispatch.go) validates the frame and looks up the command in the [Part 3 registry](registry.go).
-2. [Request parsing](request.go) retains the original parameter bytes. [Authorization](authorization.go) resolves the handles and verifies the caller before [session protection](session_protection.go) exposes plaintext.
-3. A handler such as [NV_Write](nv.go) checks the selected resource and applies the change. [Response handling](response.go) commits session response data.
-4. [Trace](trace.go) completes the record before the lock is released. [Capture](inspect.go) copies public state and recent records together for a reader.
+The transport locks the device. Dispatch checks the frame and looks up the command. Authorization checks the caller before decryption. The handler checks its inputs and changes state. Response handling finishes the sessions. Tracing records the result before the lock is released. `Capture(n)` copies public state and recent records together.
 
-[Device](device.go) groups state by lifetime. [Manufacture](manufacture.go) creates the initial identity. [Startup](startup.go) controls reset boundaries. The [state image](state_image.go) selects persistent fields. [File replacement](state_file.go) owns writing the host file.
+Run `CGO_ENABLED=0 go test ./...` here. `go test -run '^Example' . ./policy` runs the usage examples.
 
-The [conformance suite](conformance/README.md) exercises the API from a client. Tests beside the handlers can also inspect private state. In the full checkout, see `docs/architecture/README.md` for the design and `docs/tcg/commands.md` for the command-by-command index.
+[Test scenarios](tpmsimtest/README.md) · [Client tests](conformance/README.md) · [Architecture](../docs/architecture/README.md) · [Command index](../docs/tcg/commands.md)

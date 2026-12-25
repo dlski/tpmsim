@@ -10,13 +10,13 @@ CGO_ENABLED=0 go -C tpmsim run ../examples/mldsa/main.go
 
 | Builder before Open | Commands | Default EK certificates | ML parameter bits | Image |
 |---|---:|---|---|---|
-| `WithMLDSA()` | 96 | RSA and ECC | 4 | v7 |
-| `WithMLKEM()` | 98 | RSA, ECC and H-27 | 1 | v6 |
-| `WithMLDSA().WithMLKEM()` | 98 | RSA, ECC and H-27 | 1 and 4 | v7 |
+| `WithMLDSA()` | 98 | RSA and ECC | 4 | v7 |
+| `WithMLKEM()` | 100 | RSA, ECC and H-27 | 1 | v6 |
+| `WithMLDSA().WithMLKEM()` | 100 | RSA, ECC and H-27 | 1 and 4 | v7 |
 
 The options compose in either order. Explicit EK selection still applies at manufacture. The [profile](../../tpmsim/profile.go) enables the platform commands, sets the default reported revision to 185, and uses 64-byte hierarchy material and Name-based creation hashes. Only ML-KEM adds command codes. With the same test seed, enabling ML-DSA on an ML-KEM device preserves the H-27 derivation. A signing-only device has its own seed domain.
 
-Reopen each [image](../../tpmsim/state_image.go) with the same options. Version 7 records the parameter sets even if no key has been persisted. A mismatch returns `ErrState`. Existing v2–v6 images retain their original selection rules. There is no automatic conversion. Keep state files private and load only trusted images.
+These image versions apply without a PCR group policy. A stored group policy selects v8 and requires the same PCR membership on reopen. Reopen each [image](../../tpmsim/state_image.go) with the same options. Version 7 records the parameter sets even if no key has been persisted. A mismatch returns `ErrState`. Existing v2–v6 images retain their original selection rules. There is no automatic conversion. Keep state files private and load only trusted images.
 
 ## Follow one quote
 
@@ -50,10 +50,14 @@ The same signer handles Certify, CertifyCreation, GetTime, GetSessionAuditDigest
 
 ## Limits and evidence
 
-See [NV certification limits and retries](../conformance/mldsa-diagnostics.md) and [the streaming provider experiment](../conformance/streaming.md).
+The Go signing API can resume a saved hash. Its verifier still needs the original message. This simulator supports bounded TPM-generated attestations and does not retain arbitrary messages for signature sequences.
 
-This is a bounded attestation subset. Unrestricted ML-DSA signing keys, other parameter sets, external μ, HashML-DSA, digest signing and verification with ML-DSA, and sign/verify sequences are unavailable. The test CA remains classical. The implementation uses [Go crypto/mldsa](https://pkg.go.dev/crypto/mldsa). The Go cryptographic module v1.0.0 lacks this provider. Seeded keys are repeatable, signatures are randomized. The provider does not expose a distinct retry-limit error for mapping to TPM_RC_NO_RESULT.
+Unrestricted ML-DSA signing keys, other parameter sets, external μ, HashML-DSA, digest signing and verification with ML-DSA, and sign/verify sequences are unavailable. The test CA remains classical. The implementation uses Go crypto/mldsa. The Go cryptographic module v1.0.0 lacks this provider. Seeded keys are repeatable, signatures are randomized. The provider does not expose a distinct retry-limit error for mapping to TPM_RC_NO_RESULT.
 
 The [enrollment tests](../../tpmsim/conformance/mldsa_test.go) exercise ECC and H-27 endorsement keys, policy refusal, protected quoting, PCR changes and a fresh activation after reopening. [OpenSSL](../../refsim/mldsa_openssl_test.go) verifies a quote and rejects a modified statement. This covers signature interoperability. The [wolfTPM comparison](../conformance/fwtpm.md) exercises the command paths, including a protected retry after a refused scheme.
 
-See the [source baseline](pqc-plan.md#source-baseline) for Library v185 Part 1 §46, Part 2 Tables 47, 208, 218 and 230, Part 3 §§18 and 31.16, and [errata §§2.3–2.8](https://cdn.trustedcomputinggroup.org/production/Eratta_Trusted_Platform_Module_2_0_Library_Version_185_pub_17260f83c0.pdf).
+The relevant clauses are Library v185 Part 1 §46, Part 2 Tables 47, 208, 218 and 230, Part 3 §§18 and 31.16, and errata §§2.3–2.8.
+
+## Sources
+
+[Go crypto/mldsa](https://pkg.go.dev/crypto/mldsa) · [v185 errata](https://cdn.trustedcomputinggroup.org/production/Eratta_Trusted_Platform_Module_2_0_Library_Version_185_pub_17260f83c0.pdf)

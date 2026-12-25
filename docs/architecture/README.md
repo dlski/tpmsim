@@ -1,22 +1,24 @@
 # How a command changes a simulated chip
 
-[TCG baseline](#tcg) · [Packages](#package-boundaries) · [Protected NV write](#follow-one-protected-nv-write) · [State lifetimes](#why-the-same-handle-can-mean-something-else) · [Host callbacks](#host-callbacks-and-inspection) · [ML-KEM](mlkem.md) · [ML-DSA](mldsa.md) · [PQC architecture review](pqc-review.md) · [Digest commands](digest.md) · [P5–P8 status](pqc-next.md) · [Original PQC plan](pqc-plan.md)
+A simulated TPM is a stateful device inside the caller’s process. A client sends one binary command at a time. The device checks the caller, applies the operation and sends back a response. The application sees a transport. A test can also inspect the resulting public state.
 
-Start with [the command directory](../tcg/commands.md). Pick a command and keep its Part 3 handle table next to [the Go registry](../../tpmsim/registry.go). Each row selects a handler, its handle count, the positions that require authorization and the profile that exposes it.
+The Trusted Computing Group (TCG) splits its TPM Library specification into architecture, data structures and commands. The simulator follows that split. The registry describes the shape of each command, shared processing enforces the common rules and a handler implements the action.
+
+[Packages](#package-boundaries) · [Protected NV write](#follow-one-protected-nv-write) · [Policy checks](#when-a-policy-is-checked) · [Lifetimes](#why-the-same-handle-can-mean-something-else) · [Restart](#following-a-restart)
 
 <a id="tcg"></a>
 
 ## TCG architecture baseline
 
-Follow the TPM Library's sequence of decisions when reading or changing the Go code. The published baseline is **[TPM Library v185 and errata](https://www.trustedcomputinggroup.org/resources/documents/tpm-library-specification)**. [Part 1 §2.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=18) points to the C reference code that superseded the old Part 4. [§5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=32) explains which results clients must see and why comparable subsystem boundaries make tests useful. [§8.2, Figure 2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=39) illustrates a successful command. Several orders of checks can be valid on a request containing more than one error. Use a single invalid input when checking a specific response code.
+Follow the TPM Library's sequence of decisions when reading or changing the Go code. The published baseline is **TPM Library v185 and errata**. Part 1 §2.5 points to the C reference code that superseded the old Part 4. §5 explains which results clients must see and why comparable subsystem boundaries make tests useful. §8.2, Figure 2 illustrates a successful command. Several orders of checks can be valid on a request containing more than one error. Use a single invalid input when checking a specific response code.
 
-For a concrete implementation, read the [TCG architecture and diagram](https://github.com/TrustedComputingGroup/TPM/blob/V184.1/docs/architecture/Library.Architecture.md), [code layout](https://github.com/TrustedComputingGroup/TPM/blob/V184.1/docs/BuildSystems/CodeLayout.md) and [implementation notes](https://github.com/TrustedComputingGroup/TPM/blob/V184.1/docs/architecture/Introduction.md#status-of-this-documentation). The following C links use the **[V185.preview source tag](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/docs/architecture/Library.Architecture.md)**. Treat those files as design examples. The [executable comparison](../../refsim/README.md) uses a separately versioned Microsoft engine.
+The C reference illustrates the same boundaries. The examples below use its V185.preview source tag. The executable comparisons use the Microsoft engine packaged with go-tpm-tools v0.4.11.
 
 | TCG boundary | What crosses it in Go | Decision that stays inside |
 |---|---|---|
 | Protocol → core | [Send or Write](../../tpmsim/transport.go) hands one serialized frame to [dispatch](../../tpmsim/dispatch.go). | The transport owns delivery and pending reads. The core decides whether the command may execute. |
-| Core → platform | [Time and entropy providers](../../tpmsim/api.go) supply values. [File storage](../../tpmsim/state_file.go) publishes an encoded image. Compare the [services requested by the core](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/include/platform_interface/tpm_to_platform_interface.h). | The device accounts for elapsed time, validates the state and decides when a transition takes effect. |
-| Platform → core | [Open, Reset and Restart](../../tpmsim/lifecycle.go) are host entry points. Compare the [signals accepted by the core](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/include/platform_interface/platform_to_tpm_interface.h). | The host initiates a transition. [Startup](../../tpmsim/startup.go) owns counters and fresh state, while [resume](../../tpmsim/resume.go) owns retention. |
+| Core → platform | [Time and entropy providers](../../tpmsim/api.go) supply values. [File storage](../../tpmsim/state_file.go) publishes an encoded image. Compare the services requested by the core. | The device accounts for elapsed time, validates the state and decides when a transition takes effect. |
+| Platform → core | [Open, Reset and Restart](../../tpmsim/lifecycle.go) are host entry points. Compare the signals accepted by the core. | The host initiates a transition. [Startup](../../tpmsim/startup.go) owns counters and fresh state, while [resume](../../tpmsim/resume.go) owns retention. |
 | Core → algorithms | [Hash choice](../../tpmsim/internal/alg/hash.go), [session cipher](../../tpmsim/internal/alg/session_cipher.go) and [key derivation](../../tpmsim/internal/keygen/derive.go) receive explicit inputs. | TPM rules select eligible schemes, bind Names and choose key lifetimes. Algorithm code needs no access to the device lock or handle table. |
 | Device → observer | [Capture](../../tpmsim/inspect.go) copies public data and recent trace records at the same command boundary. | The device retains secrets and live state. Viewers and other consumers sort, display and navigate detached data. |
 
@@ -24,23 +26,25 @@ The platform **profile** selects a command set. TCG's platform **layer** supplie
 
 ### Read the command processor beside the C reference
 
-Open [ExecuteCommand](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/src/main/ExecCommand.c) alongside [dispatch.go](../../tpmsim/dispatch.go). Pick [NV_Write](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=354) as the action. Its two handles are the authority and the index. The earlier, shared processing determines whether this action can ever see the requested bytes.
+The C reference uses `ExecuteCommand` where this simulator uses [dispatch.go](../../tpmsim/dispatch.go). Consider `NV_Write` as the action. Its two handles are the authority and the index. The earlier, shared processing determines whether this action can ever see the requested bytes.
 
 | Stage | Go path | What to verify |
 |---|---|---|
-| Header and handles | `dispatchFrame` → [registry](../../tpmsim/registry.go) → [request decoding](../../tpmsim/request.go) | [Part 3 §§5.2–5.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=28). Split handles, sessions and parameters once. A valid session tag on a command prohibiting sessions returns AUTH_CONTEXT. An unknown tag returns BAD_TAG. |
-| Access | `handle` → [handle checks and authorization](../../tpmsim/authorization.go) → [session layout and MAC](../../tpmsim/session_protection.go) | [Part 1 §§15.7–15.8](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=106). Use the original Names and transmitted parameter bytes. A trial policy session computes a digest and cannot authorize an entity. |
-| Prepare | [Session audit](../../tpmsim/audit_session.go) → [command audit](../../tpmsim/command_audit.go) → `decryptRequest` → `prepareResponseNonces` in the platform profile | [Part 1 §18](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=155). Only an eligible first parameter can be protected. Snapshot inputs for audit before exposing plaintext. |
-| Action | `c.spec.run` → [cmdNVWrite](../../tpmsim/nv.go) → `writeNV` | Compare [NV_Write.c](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/src/command/NVStorage/NV_Write.c). Locate the last possible rejection and the first effect. A reusable reader takes its field position from the command. [Part 2, Table 15](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=55) defines how that position is reported. |
+| Header and handles | `dispatchFrame` → [registry](../../tpmsim/registry.go) → [request decoding](../../tpmsim/request.go) | Part 3 §§5.2–5.5. Split handles, sessions and parameters once. A valid session tag on a command prohibiting sessions returns AUTH_CONTEXT. An unknown tag returns BAD_TAG. |
+| Access | `handle` → [handle checks and authorization](../../tpmsim/authorization.go) → [session layout and MAC](../../tpmsim/session_protection.go) | Part 1 §§15.7–15.8. Use the original Names and transmitted parameter bytes. A trial policy session computes a digest and cannot authorize an entity. |
+| Prepare | [Session audit](../../tpmsim/audit_session.go) → [command audit](../../tpmsim/command_audit.go) → `decryptRequest` → `prepareResponseNonces` in the platform profile | Part 1 §18. Only an eligible first parameter can be protected. Snapshot inputs for audit before exposing plaintext. |
+| Action | `c.spec.run` → [cmdNVWrite](../../tpmsim/nv.go) → `writeNV` | The handler checks the index, size and range before the first write. A reusable reader takes its field position from the command. Part 2, Table 15 defines how that position is reported. |
 | Return | `encryptResponse` → `commitAudit` → `commitCommandAudit` → [responseAuth](../../tpmsim/response.go) → [traceFinish](../../tpmsim/trace.go) | Use protected response parameters for audit and response authentication. Session audit belongs to the TPM. Diagnostic tracing is a separate host option. |
 
 The registry distinguishes three concepts. `auth` lists zero-based handle positions in authorization order. `firstRole` records an ADMIN or DUP exception to the usual USER role. `sessionHandle` is a one-based slot in the handle area, with zero meaning absent. A session passed there is independent of permission to send a session area. For example, ContextSave can name a session in its first handle, while its `noSessions` flag forbids an authorization area. Parameter protection flags never grant authority.
 
-For the failure path, read [Part 1 §36.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=265). Check state preservation, including the qualifications for dictionary attack accounting, self-test and NV failures. [The nonce failure tests](../../tpmsim/conformance/trace_test.go) pin an enrollment compatibility exception explained below. [The command rules](../../tpmsim/command_rules_test.go) and [client tests](../../tpmsim/conformance/command_boundaries_test.go) check session admission, error positions and the transition between clock epochs.
+A refusal normally leaves the target unchanged. Part 1 §36.2 allows specific exceptions for dictionary attack accounting, self-tests and NV failures. [The nonce failure tests](../../tpmsim/conformance/trace_test.go) pin an enrollment compatibility exception explained below. [The command rules](../../tpmsim/command_rules_test.go) and [client tests](../../tpmsim/conformance/command_boundaries_test.go) check session admission, error positions and the transition between clock epochs.
 
 ## Package boundaries
 
 See [State ownership](ownership.md) for how to divide a change between an individual resource, an inventory and the device.
+
+The public `policy`, `digest`, `mlkem768` and `mldsa65` packages are clients. They encode commands on the caller’s transport. The internal policy package supplies comparison and digest functions to the device.
 
 The three Go modules are siblings. The library owns a device, the viewer reads it and the reference harness compares command results. The terminal example and command index tool run from the repository root.
 
@@ -55,7 +59,7 @@ flowchart TD
     D --> I
     D --> E[Device lock and state]
     E --> W[wire]
-    E --> P[policy]
+    E --> P[internal/policy]
     E --> A[alg]
     P --> A
     W --> A
@@ -68,6 +72,7 @@ The [device](../../tpmsim/device.go) owns the lock, resource tables and policy s
 
 | Internal package | Responsibility | Decision retained by the device |
 |---|---|---|
+| `client` | Send a command and check the response over a caller-supplied transport. | The handler checks each request independently. |
 | [wire](../../tpmsim/internal/wire/codec.go) | Read and write bounded TPM fields, preserve the first read error and encode [return codes](../../tpmsim/internal/wire/response_code.go). | Which parameter to blame and when to refuse a command. |
 | [alg](../../tpmsim/internal/alg/hash.go) | Resolve TPM hash IDs and apply the [session parameter cipher](../../tpmsim/internal/alg/session_cipher.go). | Which scheme and session are eligible, and when nonces advance. |
 | [policy](../../tpmsim/internal/policy/compare.go) | Compare operands and hash arguments shared by PolicyNV and PolicyCounterTimer. | Resource access, trial behavior and session digest changes. |
@@ -119,24 +124,42 @@ A client wants to change four bytes of an ordinary nonvolatile index. It must na
 
 | Action | Credential for the response, if required |
 |---|---|
-| [HierarchyChangeAuth](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=287) and [NV_ChangeAuth](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=369) | The replacement is already active. |
-| [Clear](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=283) | Lockout contributes an empty value. Platform authorization remains unchanged. |
-| [NV_UndefineSpaceSpecial](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=349) | The removed index contributes an empty value. The second session still represents the platform. |
-| [ObjectChangeAuth](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=82) | The loaded object retains the original value. The new private blob takes effect when loaded. |
+| HierarchyChangeAuth and NV_ChangeAuth | The replacement is already active. |
+| PCR_SetAuthValue | The response uses the new group password. A second member accepts it immediately. |
+| Clear | Lockout contributes an empty value. Platform authorization remains unchanged. |
+| NV_UndefineSpaceSpecial | The removed index contributes an empty value. The second session still represents the platform. |
+| ObjectChangeAuth | The loaded object retains the original value. The new private blob takes effect when loaded. |
 
 [The credential tests](../../tpmsim/conformance/credential_response_test.go) validate the response and then authorize a second operation. This distinguishes a failed operation from a committed change whose reply the client cannot validate.
 
 ### Which credential is locked?
 
-The platform follows [Part 1 §§16.8.2–4](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=147). Read [authFailure](../../tpmsim/authorization.go) and [daState.failProtected, advance and updateLockout](../../tpmsim/dictionary_attack.go) alongside the [parameter command](../../tpmsim/da_parameters.go). A failed authorization for a protected object increments `failedTries` and restarts the interval until its next decrement. The count remains visible through `TPM_PT_LOCKOUT_COUNTER` even while the object is locked. The inspector reports it as `FailureCount`. Its `LockoutCounterMS` is a duration.
+The platform follows Part 1 §§16.8.2–4. Read [authFailure](../../tpmsim/authorization.go) and [daState.failProtected, advance and updateLockout](../../tpmsim/dictionary_attack.go) alongside the [parameter command](../../tpmsim/da_parameters.go). A failed authorization for a protected object increments `failedTries` and restarts the interval until its next decrement. The count remains visible through `TPM_PT_LOCKOUT_COUNTER` even while the object is locked. The inspector reports it as `FailureCount`. Its `LockoutCounterMS` is a duration.
 
 For example, set `maxTries = 2`, `recoveryTime = 5` and `lockoutRecovery = 9`. After the second failure even the right password returns `TPM_RC_LOCKOUT`. Five seconds without another failure reduces the count to one and allows that password again. The nine-second delay applies only to a failed attempt with `lockoutAuth`. A successful `DictionaryAttackLockReset` clears ordinary failures immediately. A zero threshold still blocks protected use. [The same lockout rule](../../refsim/protected_policy_lockout_test.go) applies when a policy requires the protected credential through PolicyAuthValue or PolicyPassword. A policy that needs no credential can still authorize its operation. [Controlled clock tests](../../tpmsim/da_parameters_test.go) cover interval changes and earlier host images.
 
 ### When a measurement invalidates a policy
 
-[The shared extension loop](../../tpmsim/pcr.go) runs after the complete input and locality checks for PCR_Extend, PCR_Event and EventSequenceComplete. Applying a SHA-256 digest and a SHA-384 digest to PCR 16 changes two banks, emits two effects when tracing is enabled and advances the counter by two. A null handle leaves the counter alone. PCR_Reset has its own single increment rule. See [Part 3 §§22.1–22.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=192).
+[The shared extension loop](../../tpmsim/pcr.go) runs after the complete input and locality checks for PCR_Extend, PCR_Event and EventSequenceComplete. Applying a SHA-256 digest and a SHA-384 digest to PCR 16 changes two banks, emits two effects when tracing is enabled and advances the counter by two. A null handle leaves the counter alone. PCR_Reset has its own single increment rule. See Part 3 §§22.1–22.2.
 
 An empty list of digests supplied to PCR_Extend changes no measurements. An empty selection supplied to [PolicyPCR](../../tpmsim/boot_policy.go) still updates the policy digest and records the generation in a live session. Clear changes that generation even though the measurements survive. The next assertion then reports PCR_CHANGED. [Follow both paths in the client tests](../../tpmsim/conformance/pcr_generation_test.go).
+
+### When a policy is checked
+
+A policy session accumulates a digest of its assertions. A trial session computes the digest for provisioning. A real session must satisfy the assertions to authorize an operation. The two optional assertions in `policy_extensions.go` illustrate the difference between checking now and checking at use.
+
+1. **PolicyCapability** checks one property now. For example, the manufacturer entry contains a four-byte identifier followed by a four-byte value. Offset 4 selects the value. The handler rejects a different property even when a normal capability query would return it as the next entry. A failed comparison leaves the digest unchanged.
+2. **PolicyParameters** records a restriction for later. The caller supplies the session hash of the four-byte command code followed by the transmitted parameter bytes. Handles, Names and framing are excluded. Request authorization verifies the hash before decrypting parameters. A different payload cannot reuse the approval.
+
+For example, PCR_Reset has no parameters. Hashing its code limits the operation but leaves the PCR number open. The selected PCR must still accept the policy and permit a reset at the caller's locality.
+
+### How PCR authorization survives startup
+
+A PCR bank holds one hash algorithm's measurements. A group selects register numbers across banks. The platform profile shares one authorization value and one policy across registers 20–22. `WithPCRAuthGroup(16, 23)` changes that membership for tests at locality zero.
+
+`PCR_SetAuthPolicy` uses platform authorization. An active policy requires a matching session. Its digest, hash algorithm and group mask live in persistent state. Image v8 records these together and rejects a different group or key families on reopen. Images without a group policy keep their earlier formats.
+
+`PCR_SetAuthValue` uses the group's current authorization. The password lives in startup state. An in-place STATE resume retains it. Clear and Startup(CLEAR) erase it and keep the policy. Inspection exposes group membership and the policy digest. The password stays private.
 
 ### Which audit trail answers the question?
 
@@ -151,7 +174,7 @@ Two other decisions also span commands. [PolicyPhysicalPresence](../../tpmsim/po
 
 ## Where changes take effect
 
-The [NV write walkthrough](ownership.md#worked-example--an-nv-write) shows how a handler reaches its first effect. Use the [action table](implementation-plan/actions.md) to start the same review for any command.
+Handlers check preconditions. The component that owns the affected state commits related changes together.
 
 | Question | Follow the transition |
 |---|---|
@@ -186,11 +209,11 @@ The object behind a transient handle disappears when it is flushed. A later obje
 | [Streaming sequence](../../tpmsim/context_sequence.go) | Running hash, HMAC or event bank states, authorization and the first-block ticket decision | Stays loaded. The two copies can process different suffixes. |
 | Session | The saved policy and timing data return to the reserved handle | Saving frees its loaded slot. Successful restore consumes its reservation. |
 
-Resumable HMAC uses [two standard Go hash states](../../tpmsim/internal/alg/hmac_state.go) initialized according to [RFC 2104 §2](https://www.rfc-editor.org/rfc/rfc2104#section-2). Both states are sensitive. They travel inside the protected context. The serialized size stays independent of stream length. The host image format is unchanged and excludes these transient resources. [Tests cover independent completion and a failed restore followed by retry](../../tpmsim/conformance/context_stream_test.go).
+Resumable HMAC uses [two standard Go hash states](../../tpmsim/internal/alg/hmac_state.go) initialized according to RFC 2104 §2. Both states are sensitive. They travel inside the protected context. The serialized size stays independent of stream length. The host image format is unchanged and excludes these transient resources. [Tests cover independent completion and a failed restore followed by retry](../../tpmsim/conformance/context_stream_test.go).
 
 ### Which clock and which resources survive?
 
-Compare [Part 1 §9.2](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=63), [§§33.2–33.3](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=236), [§34.4](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=255) and the reference [persistent, orderly, state-clear and state-reset structures](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/include/private/Global.h#L690). Go groups fields by the lifetime used by this simulator. The transition determines which values survive.
+Compare Part 1 §9.2, §§33.2–33.3, §34.4 and the reference persistent, orderly, state-clear and state-reset structures. Go groups fields by the lifetime used by this simulator. The transition determines which values survive.
 
 | Path | Clock and recovery timers | Time and policy time | Live resources |
 |---|---|---|---|
@@ -200,17 +223,17 @@ Compare [Part 1 §9.2](https://cdn.trustedcomputinggroup.org/production/Trusted_
 | Failed host start | The old epoch remains usable. A retry accounts for the pending interval. | No new epoch is visible. | No loaded resource has been dropped. |
 | Reopen an exported image | Recover persistent data and establish a new host time baseline. | A fresh start clears both. | No live sessions, trace history or pending response crosses the image boundary. |
 
-These are the platform rules. The enrollment profile retains its original fresh-start behavior. [Part 1 §27](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf#page=213) explains saved context lifetimes. On restart [commitStart](../../tpmsim/startup.go) records the last object save sequence. [ContextLoad](../../tpmsim/context.go) authenticates the header first, then refuses a saved stClear object at or below that sequence. New stClear saves work until the next clear startup. Reset retires the whole context epoch.
+These are the platform rules. The enrollment profile retains its original fresh-start behavior. Part 1 §27 explains saved context lifetimes. On restart [commitStart](../../tpmsim/startup.go) records the last object save sequence. [ContextLoad](../../tpmsim/context.go) authenticates the header first, then refuses a saved stClear object at or below that sequence. New stClear saves work until the next clear startup. Reset retires the whole context epoch.
 
 A restored policy can have the same digest and still fail its next PCR assertion. For example, on restart a register containing zeros may return to zeros, but its generation advances. The [cross-engine test](../../refsim/lifecycle_test.go) checks the saved policy digest and then requires `TPM_RC_PCR_CHANGED`.
 
-Consider an eight-second pause before Reset. [The host path](../../tpmsim/lifecycle.go) prepares a null seed, folds those seconds into the old epoch and calls `commitStart`. Clock retains eight seconds, while a three-second [PolicySecret timeout](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=210) with no nonce starts with zero elapsed seconds. Reading Clock before Reset must leave this outcome unchanged. A supplied nonce instead ties expiration to session start. A saved session restored after eight seconds on Restart cannot renew its three-second allowance. [The regression test](../../tpmsim/conformance/command_boundaries_test.go) exercises both host calls and both matching wire paths.
+Consider an eight-second pause before Reset. [The host path](../../tpmsim/lifecycle.go) prepares a null seed, folds those seconds into the old epoch and calls `commitStart`. Clock retains eight seconds, while a three-second PolicySecret timeout with no nonce starts with zero elapsed seconds. Reading Clock before Reset must leave this outcome unchanged. A supplied nonce instead ties expiration to session start. A saved session restored after eight seconds on Restart cannot renew its three-second allowance. [The regression test](../../tpmsim/conformance/command_boundaries_test.go) exercises both host calls and both matching wire paths.
 
 ### Host callbacks and inspection
 
 The device serializes command processing. `Fault.Match` receives a private request copy synchronously under the lock. Clock and entropy providers can also run under the lock. Keep these functions bounded. Calling the same TPM from them, including removing a fault, taking a snapshot or sending a command, can deadlock. Observe after the command returns. Use `Capture` when state and trace must agree, or `TraceAfter` to page forward. Never hand a state image or the live device to an untrusted observer.
 
-While a platform device awaits Startup, intervening commands cannot consume faults, including a simulated reset on an unknown command. The two NV fault modes cover every enabled [Part 3 §31 operation](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=346), including locks, typed writes and certification. A policy command that names an NV index remains a policy operation. A command that may cause an orderly NV update can have the [TPMA_CC.nv bit](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=112) without being an NV command. These distinctions keep test failures independent of capability reporting.
+While a platform device awaits Startup, intervening commands cannot consume faults, including a simulated reset on an unknown command. The two NV fault modes cover every enabled Part 3 §31 operation, including locks, typed writes and certification. A policy command that names an NV index remains a policy operation. A command that may cause an orderly NV update can have the TPMA_CC.nv bit without being an NV command. These distinctions keep test failures independent of capability reporting.
 
 ## Following a restart
 
@@ -226,10 +249,12 @@ On close, the [host file writer](../../tpmsim/state_file.go) writes a temporary 
 - A [duplicate](../../tpmsim/mobility.go) transfers an eligible object to another storage parent. Use Duplicate and Import for the supported interoperable profile. Prove continuity by verifying a fresh signature against the original public key.
 - [Endorsement fixtures](../../tpmsim/collateral.go) contain detached public data. A mismatch fixture is a negative test case. The consumer chooses its own case names, trust policy and expected verdict.
 
-## Change one rule
+## Related guides
 
-The [state ownership implementation plan](implementation-plan/README.md) records the reviewed sequence, worker assignments and acceptance checks for the current refactor.
+[Command directory](../tcg/commands.md) · [State ownership](ownership.md) · [Digest tickets](digest.md) · [ML-KEM](mlkem.md) · [ML-DSA](mldsa.md) · [Measured differences](../conformance/README.md)
 
-The [TCG working guide](../tcg/working-guide.md) maps Parts 1–3 to the code and walks through review cases for rules used by multiple commands.
+## Sources
 
-For a new command, put the registry entry beside its Part 3 neighbors and state the authorizing positions. Follow the existing order from decode through authorization to the first effect. Add a successful client exchange and a refusal that checks the resulting state. Test discovery and both profiles. Keep shared encoding in [codec.go](../../tpmsim/internal/wire/codec.go) and [parse.go](../../tpmsim/internal/wire/parse.go), and keep policy-specific decisions in the handler. For an error, test the full return code, which argument it identifies and which resources remain usable. For a profile difference, state the compatibility reason in the [scope document](../conformance/README.md). A separate package is worthwhile when it can take explicit inputs and produce a result without borrowing the live device.
+[Part 1, Architecture](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_1_Architecture_Version_185_pub_2a3392dc49.pdf) · [Part 2, Structures](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf) · [Part 3, Commands](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf) · [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104) · [TPM Library v185 and errata](https://www.trustedcomputinggroup.org/resources/documents/tpm-library-specification)
+
+TCG C reference, V185.preview — [tpm_to_platform_interface.h](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/include/platform_interface/tpm_to_platform_interface.h) · [platform_to_tpm_interface.h](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/include/platform_interface/platform_to_tpm_interface.h) · [ExecCommand.c](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/src/main/ExecCommand.c) · [NV_Write.c](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/src/command/NVStorage/NV_Write.c) · [Global.h](https://github.com/TrustedComputingGroup/TPM/blob/V185.preview/TPMCmd/tpm/include/private/Global.h)

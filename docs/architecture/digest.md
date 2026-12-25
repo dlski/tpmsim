@@ -1,23 +1,23 @@
 # Fixed-scheme digest commands
 
-Choose `tpmsim.NewBuilder().WithDigestCommands().Open()` for a v185 client that already has a digest or needs a verification ticket that identifies the signing hash. This enables the 96 platform commands and two additional commands. Combine with `WithMLKEM()` for 100. Adding `WithMLDSA()` changes which keys the device supports without adding any commands.
+Choose `tpmsim.NewBuilder().WithDigestCommands().Open()` for a v185 client that already has a digest or needs a verification ticket that identifies the signing hash. This enables the 98 platform commands and two additional commands. Combine with `WithMLKEM()` for 102. Adding `WithPolicyExtensions()` brings the total to 104. Adding `WithMLDSA()` changes which keys the device supports without adding any commands.
 
 The switch sets a default revision of 185. It leaves the key families, primary derivation, NV limits, creation encoding and image version alone. [Compatibility tests](../../tpmsim/conformance/device_profile_test.go) check the same seeded ECC Name and creation data on reopen. Reopen with this switch if the saved command audit selection includes either new command. The device checks that each audited command is available.
 
 ## One approval
 
-The [client package](../../tpmsim/digest/digest.go) supplies the v185 fields alongside go-tpm handles, sessions and signature structures. The [complete policy example](../../tpmsim/conformance/digest_test.go) deliberately chooses a SHA-256 Name with ECDSA/SHA-384. Follow the [handlers](../../tpmsim/digest.go) in [Library Part 3 §§20.4, 20.7 and 23.16](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf#page=180).
+The [client package](../../tpmsim/digest/digest.go) supplies the v185 fields alongside go-tpm handles, sessions and signature structures. The [complete policy example](../../tpmsim/conformance/digest_test.go) deliberately chooses a SHA-256 Name with ECDSA/SHA-384. Follow the [handlers](../../tpmsim/digest.go) in Library Part 3 §§20.4, 20.7 and 23.16.
 
 1. Read the current policy digest. Append the policy reference. Compute the digest with the **signing scheme hash**. For a restricted key, use Hash or SequenceComplete on this TPM and keep the returned hash-check ticket. A generated-value prefix suppresses that ticket.
 2. Call `digest.Sign`. SignDigest authorizes the key. It checks the fixed scheme, empty context, digest size and hash-check ticket before signing. An unrestricted key accepts a nil ticket. The command signs the supplied digest directly. The first parameter is the empty context, so TPM first-parameter encryption cannot hide the digest.
 3. Call `digest.Verify`. VerifyDigestSignature also accepts a public-only key. It checks that both the signature algorithm and hash agree with the key. A non-NULL TPM_ST_DIGEST_VERIFIED ticket carries the signing hash and an HMAC from the key hierarchy. A NULL ticket grants no policy authority.
 4. Call `ticket.Authorize` on the issuing TPM. [PolicyAuthorize](../../tpmsim/external.go) checks the current policy and recomputes the signed digest with the ticket hash. The hierarchy HMAC covers the tag, digest, signing key Name and hash identifier in that order. Only after these checks does a real policy session replace its policy digest. A trial session checks structure and computes the resulting policy without authenticating it.
 
-[Part 2 §§10.6.4–10.6.5](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=145) defines the ticket layout. Legacy VerifySignature tickets have no hash metadata. For those tickets PolicyAuthorize still uses the Name algorithm. Hash-check tickets use the simulator's existing [device-local encoding](../../tpmsim/tickets.go) for both signing commands. Keep all tickets on the issuing device.
+Part 2 §§10.6.4–10.6.5 define the ticket layout. Legacy VerifySignature tickets have no hash metadata. For those tickets PolicyAuthorize still uses the Name algorithm. Hash-check tickets use the simulator's existing [device-local encoding](../../tpmsim/tickets.go) for both signing commands. Keep all tickets on the issuing device.
 
 ## Reading a ticket
 
-[Part 2 §10.6.5](https://trustedcomputinggroup.org/wp-content/uploads/Trusted-Platform-Module-2.0-Library-Part-2-Structures_Version-185_pub.pdf#page=146) describes a NULL tuple alongside tag-selected metadata. The simulator emits the short form seen on the [pinned peer](../conformance/fwtpm.md). The client and PolicyAuthorize read both NULL encodings, with exactly one ticket at the end of the parameter area.
+Part 2 §10.6.5 describes a NULL tuple alongside tag-selected metadata. The simulator emits the short form seen on the [pinned peer](../conformance/fwtpm.md). The client and PolicyAuthorize read both NULL encodings, with exactly one ticket at the end of the parameter area.
 
 | Encoding after the digest ticket tag | Client view | Real policy |
 |---|---|---|
@@ -27,7 +27,7 @@ The [client package](../../tpmsim/digest/digest.go) supplies the v185 fields alo
 
 `Ticket.Authorize` preserves the received encoding. A caller that needs the algorithm for a short NULL ticket can read it from the signature. The [client tests](../../tpmsim/digest/digest_test.go) check the exact bytes, inconsistent Go signature unions and malformed replies. Trial sessions still parse the fields before computing a policy.
 
-The client checks the [Part 2 selectors](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf#page=122) in Tables 59 and 77. It can forward a peer's firmware- or SVN-limited hierarchy and fixed-output hash. This device implements the four base hierarchies and its own [hash registry](../../tpmsim/internal/alg/hash.go). The [client tests](../../tpmsim/digest/digest_test.go) use synthetic replies to exercise selectors beyond the device profile.
+The client checks the Part 2 selectors in Tables 59 and 77. It can forward a peer's firmware- or SVN-limited hierarchy and fixed-output hash. This device implements the four base hierarchies and its own [hash registry](../../tpmsim/internal/alg/hash.go). The [client tests](../../tpmsim/digest/digest_test.go) use synthetic replies to exercise selectors beyond the device profile.
 
 ## Where the decisions live
 
@@ -56,3 +56,7 @@ The [pinned fwTPM run](../conformance/fwtpm.md) also executes [TestFWTPMDigest](
 For a missing ticket and a changed digest, both engines give the same base reason. tpmsim identifies parameter 3 in each case. The peer omits the selector. For a NULL ticket, both leave the real session unchanged but give different reasons. The HMAC length reflects each engine's context integrity hash. PSS and distinct signing and Name hashes have local coverage only.
 
 The [external consumer](../../tools/testdata/consumer_test.go) uses an owner hash-check ticket with an endorsement signer. The [audit test](../../tpmaudit/digest_test.go) follows failed commands through successful retries and checks that command references and error positions survive projection while the message, digest, signature and ticket HMACs stay out of the viewer.
+
+## Sources
+
+[Part 2, Structures](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf) · [Part 3, Commands](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf)

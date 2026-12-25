@@ -6,9 +6,11 @@ The same target starts a separate pair of devices for [SignDigest, VerifyDigestS
 
 [TestFWTPMParameterEnd](../../refsim/parameter_end_test.go) appends one byte and updates the header length on GetCapability, StartAuthSession, LoadExternal, PolicyAuthorize, FlushContext, Create, Load, Unseal and EvictControl. The pinned fwTPM accepts all nine. tpmsim, Microsoft and swtpm return SIZE (0x095) and accept the original requests on retry. The comparison checks the policy digest, recovered data and persisted Name. It executes each successful operation only once.
 
+The policy comparison checks both trial and real sessions. Each device produces the expected digest for its own manufacturer value, then for a restriction to PCR_Reset. A failed comparison leaves the policy usable for a corrected request.
+
 ## Reproduce
 
-Tested on macOS arm64 with Apple clang 17.0.0, GNU Autoconf 2.73, Automake, GNU Libtool and Go 1.27.0. Run in a shell from the repository root. The [wolfTPM example](https://github.com/wolfSSL/wolfTPM/blob/49b4e570fcb69bdb774c70e5747e694cb22409d2/examples/pqc/README.md) describes the native prerequisites. These pins build a standalone executable under a disposable directory. Neither Go library links wolfSSL or wolfTPM.
+Tested on macOS arm64 with Apple clang 17.0.0, GNU Autoconf 2.73, Automake, GNU Libtool and Go 1.27.0. Run in a shell from the repository root. The wolfTPM example describes the native prerequisites. These pins build a standalone executable under a disposable directory. Neither Go library links wolfSSL or wolfTPM.
 
 ```sh
 set -eu
@@ -40,11 +42,11 @@ GOWORK=off make test-fwtpm
 
 Each cross-engine direction creates and releases its own recipient key and loaded public key. To reproduce a single direction with the same environment, run `GOWORK=off go -C refsim test -count=1 -v -run '^TestFWTPM$/^tpmsim-to-wolfTPM$' .` or change the subtest to `wolfTPM-to-tpmsim`.
 
-The test starts the supplied binary in a private temporary directory with distinct ephemeral command and platform ports. The [pinned server](https://github.com/wolfSSL/wolfTPM/blob/49b4e570fcb69bdb774c70e5747e694cb22409d2/src/fwtpm/fwtpm_io.c) binds loopback and accepts raw TPM frames on its command socket. Each test terminates its own child process. The target requires a working executable. Ordinary Go tests skip this comparison when the variable is absent.
+The test starts the supplied binary in a private temporary directory with distinct ephemeral command and platform ports. The pinned server binds loopback and accepts raw TPM frames on its command socket. Each test terminates its own child process. The target requires a working executable. Ordinary Go tests skip this comparison when the variable is absent.
 
 ## Observations
 
-The verbose test logs the algorithm and command inventories. Both revisions read 185. The devices report 98 and 118 commands respectively. PQ parameter masks are `0x12` and `0x3f`. ML-KEM algorithm flags differ (`0x009` vs `0x209`). [Library v185](../architecture/pqc-plan.md#source-baseline) Part 2 §8.2 deprecates those flag bits. The test checks algorithm IDs, parameter masks, command availability, TestParms and the actual templates.
+The verbose test logs the algorithm and command inventories. Both revisions read 185. The devices report 100 and 118 commands respectively. PQ parameter masks are `0x12` and `0x3f`. ML-KEM algorithm flags differ (`0x009` vs `0x209`). Library v185 Part 2 §8.2 deprecates those flag bits. The test checks algorithm IDs, parameter masks, command availability, TestParms and the actual templates.
 
 | Check | tpmsim | wolfTPM fwTPM | Follow-up |
 |---|---|---|---|
@@ -60,4 +62,8 @@ The verbose test logs the algorithm and command inventories. Both revisions read
 | Select the advertised NV buffer maximum | 1,024 bytes, `0x3d5` | 768 bytes, pass | The signed response exceeds the local response limit even though the NV selection fits the buffer |
 | Select maximum + 1 within index, then maximum + 2 past end | `0x3c4`, `0x146` | `0x3c4`, `0x146` | Digest certification succeeds on both. Recompute SHA-384 over the entire index |
 
-For the first three format-one disagreements the low-order reason matches. The local codes identify the scheme parameter, key handle and credentialBlob parameter respectively. The peer omits those selectors. Keep the full codes in the test per Part 2 Table 15. The [TCG reference tree inspected](https://github.com/TrustedComputingGroup/TPM/blob/7d540c0251910df2708f504cbeadfc3113f893c8/TPMCmd/Platform/src/VendorInfo.c) reports revision 184 and lacks the ML-KEM and ML-DSA command path. No PQC result is attributed to it.
+For the first three format-one disagreements the low-order reason matches. The local codes identify the scheme parameter, key handle and credentialBlob parameter respectively. The peer omits those selectors. The test checks the full codes, including selectors defined in Part 2 Table 15. The TCG reference tree inspected reports revision 184 and lacks the ML-KEM and ML-DSA command path. No PQC result is attributed to it.
+
+## Sources
+
+[VendorInfo.c](https://github.com/TrustedComputingGroup/TPM/blob/7d540c0251910df2708f504cbeadfc3113f893c8/TPMCmd/Platform/src/VendorInfo.c) · [fwtpm_io.c](https://github.com/wolfSSL/wolfTPM/blob/49b4e570fcb69bdb774c70e5747e694cb22409d2/src/fwtpm/fwtpm_io.c) · [wolfTPM example](https://github.com/wolfSSL/wolfTPM/blob/49b4e570fcb69bdb774c70e5747e694cb22409d2/examples/pqc/README.md)
