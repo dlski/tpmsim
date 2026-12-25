@@ -8,9 +8,9 @@ viewer=github.com/dlski/tpmsim/tpmaudit
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$root/tools/testdata/consumer_test.go" "$tmp/"
-# Keep the helper's external test package in its own directory.
+# Keep the helper's external tests in their own package.
 mkdir "$tmp/helper"
-cp "$root/tpmsim/tpmsimtest/new_test.go" "$tmp/helper/"
+cp "$root/tpmsim/tpmsimtest/"*_test.go "$tmp/helper/"
 cd "$tmp"
 printf 'module example.com/consumer\n\ngo 1.27\n' > go.mod
 case $# in

@@ -9,6 +9,16 @@ GOWORK=off go test -run '^Example' .
 
 Start with the [examples](example_test.go) for a PCR read and a command trace. [Open](lifecycle.go) selects the enrollment profile. [Builder](builder.go) adds platform commands, inspection and history. Tests can use [tpmsimtest.New](tpmsimtest/new.go) for automatic cleanup.
 
+## Test fixtures
+
+[Runnable scenarios](tpmsimtest/README.md) cover measured boot, PCR policy, a loaded key, retries, vendor trust and NV state. Use `tpmsimtest.NewVendor` for a fresh root and intermediate issuer. Reuse its option to manufacture several devices, or use `tpmsimtest.Checkpoint` to fork one provisioned device.
+
+| Before opening | After opening |
+|---|---|
+| Restore the identity, certificates, persistent keys and NV contents. Supply the original profile, key families and desired clock. | Extend PCRs, load transient objects and start fresh sessions through `device.Transport()`. These commands appear in an enabled trace. |
+
+A checkpoint follows [State](lifecycle.go) and [WithState](api.go). An existing `WithStatePath` file takes priority. Use `tpmsimtest.NewPlatform` for `EvictControl` and `ReadClock`. Close before capturing an orderly image. A running device captured without a shutdown marker starts up as after power loss with an unsafe clock. Images and checkpoints include private keys, including the test issuer's signer. Keep them within trusted tests.
+
 ## Optional ML-KEM-768
 
 `tpmsim.NewBuilder().WithMLKEM().Open()` enables the platform commands, `TPM2_Encapsulate` and `TPM2_Decapsulate`. Manufacture adds an H-27 endorsement certificate by default. Reopen saved images with the same option. The [mlkem768 package](mlkem768/public.go) provides the templates and wire types for go-tpm. Use `mlkem768.Parse` to read the public area and [the command helpers](mlkem768/commands.go) for the two exchanges. Keep the returned shared secret private.

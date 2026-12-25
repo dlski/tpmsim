@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -412,18 +413,9 @@ func TestEKCertificateProfile(t *testing.T) {
 		if len(cert.Subject.Names) != 0 && cert.Subject.String() != "" {
 			t.Errorf("%s: subject is not empty: %q", alg, cert.Subject)
 		}
-		// Go's x509 parser records a critical subjectAltName that holds only a
-		// directoryName as unhandled, because it extracts only DNS, email, IP
-		// and URI names. Clear that field so the chain check can run; the SAN
-		// contents are checked separately below.
-		leaf := *cert
-		leaf.UnhandledCriticalExtensions = nil
-		if _, err := leaf.Verify(x509.VerifyOptions{
-			Roots:       rootsOf(ca),
-			KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-			CurrentTime: clock(),
-		}); err != nil {
-			t.Errorf("%s: chain: %v", alg, err)
+		mfr, model, version := verifyEKChain(t, cert, ca, clock())
+		if mfr != "id:53494D55" || model == "" || !strings.HasPrefix(version, "id:") || len(version) != 11 {
+			t.Errorf("%s: unexpected EK identity %q/%q/%q", alg, mfr, model, version)
 		}
 		if cert.IsCA {
 			t.Errorf("%s: IsCA is true", alg)
@@ -455,35 +447,6 @@ func TestEKCertificateProfile(t *testing.T) {
 		}
 		if cert.SerialNumber.Bit(127) != 0 {
 			t.Errorf("%s: serial has its top bit set", alg)
-		}
-		// The SAN is critical and carries the three TCG attributes.
-		var sanExt *x509.Certificate
-		_ = sanExt
-		found := false
-		for _, e := range cert.Extensions {
-			if !e.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
-				continue
-			}
-			found = true
-			if !e.Critical {
-				t.Errorf("%s: SAN is not critical", alg)
-			}
-			mfr, model, version := parseSAN(t, e.Value)
-			if !strings.HasPrefix(mfr, "id:") || len(mfr) != 11 {
-				t.Errorf("%s: tpmManufacturer = %q", alg, mfr)
-			}
-			if model == "" {
-				t.Errorf("%s: tpmModel is empty", alg)
-			}
-			if !strings.HasPrefix(version, "id:") || len(version) != 11 {
-				t.Errorf("%s: tpmVersion = %q", alg, version)
-			}
-			if mfr != "id:53494D55" {
-				t.Errorf("%s: default tpmManufacturer = %q, want id:53494D55", alg, mfr)
-			}
-		}
-		if !found {
-			t.Errorf("%s: no subjectAltName", alg)
 		}
 		if cert.AuthorityKeyId == nil {
 			t.Errorf("%s: no authorityKeyIdentifier", alg)
@@ -517,14 +480,34 @@ func algNV(alg tpmsim.EKAlg) tpm2.TPMHandle {
 	return 0x01C00002
 }
 
-func rootsOf(ca *tpmsim.CA) *x509.CertPool {
-	pool := x509.NewCertPool()
-	root := ca.Cert
-	if len(ca.Chain) > 0 {
-		root = ca.Chain[len(ca.Chain)-1]
+func verifyEKChain(t *testing.T, cert *x509.Certificate, ca *tpmsim.CA, at time.Time) (manufacturer, model, version string) {
+	t.Helper()
+	san := asn1.ObjectIdentifier{2, 5, 29, 17}
+	for _, ext := range cert.Extensions {
+		if ext.Id.Equal(san) && ext.Critical {
+			manufacturer, model, version = parseSAN(t, ext.Value)
+		}
 	}
-	pool.AddCert(root)
-	return pool
+	if manufacturer == "" || model == "" || version == "" {
+		t.Fatal("expected a critical SAN with a TPM manufacturer, model and version")
+	}
+
+	// Only the directoryName SAN parsed above is handled by this test.
+	leaf := *cert
+	leaf.UnhandledCriticalExtensions = slices.DeleteFunc(slices.Clone(cert.UnhandledCriticalExtensions), san.Equal)
+	roots, intermediates := x509.NewCertPool(), x509.NewCertPool()
+	chain := append([]*x509.Certificate{ca.Cert}, ca.Chain...)
+	roots.AddCert(chain[len(chain)-1])
+	for _, issuer := range chain[:len(chain)-1] {
+		intermediates.AddCert(issuer)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{
+		Roots: roots, Intermediates: intermediates, CurrentTime: at,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+	}); err != nil {
+		t.Fatalf("EK certificate chain: %v", err)
+	}
+	return manufacturer, model, version
 }
 
 // parseSAN decodes a directoryName subjectAltName.
@@ -1550,14 +1533,7 @@ func TestOptionsAndVendor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EK certificate: %v", err)
 	}
-	leaf := *cert
-	leaf.UnhandledCriticalExtensions = nil
-	interPool := x509.NewCertPool()
-	interPool.AddCert(inter)
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: rootsOf(ca), Intermediates: interPool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}, CurrentTime: cert.NotBefore}); err != nil {
-		t.Fatalf("the EK certificate does not chain to the supplied CA: %v", err)
-	}
-	mfr, model, version := parseSAN(t, sanExtension(t, cert))
+	mfr, model, version := verifyEKChain(t, cert, ca, cert.NotBefore)
 	if mfr != "id:41434D45" || model != "vTPM" || version != "id:00020003" {
 		t.Fatalf("SAN %q/%q/%q", mfr, model, version)
 	}
@@ -1598,17 +1574,6 @@ func TestOptionsAndVendor(t *testing.T) {
 			t.Fatalf("FlushContext: %v", err)
 		}
 	}
-}
-
-func sanExtension(t *testing.T, cert *x509.Certificate) []byte {
-	t.Helper()
-	for _, e := range cert.Extensions {
-		if e.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
-			return e.Value
-		}
-	}
-	t.Fatal("no subjectAltName")
-	return nil
 }
 
 func selfSignedCA(t *testing.T, key crypto.Signer, cn string, isCA bool) *x509.Certificate {

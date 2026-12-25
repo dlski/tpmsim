@@ -1,0 +1,45 @@
+# TPM test scenarios
+
+**Provision once → close → checkpoint → open a fresh copy → send setup commands.**
+
+```go
+root, vendor := tpmsimtest.NewVendor(t, tpmsim.Vendor{Manufacturer: "TEST"})
+roots := x509.NewCertPool()
+roots.AddCert(root) // Give the verifier this pool.
+
+source := tpmsimtest.NewPlatform(t, vendor)
+// Provision persistent keys or NV data on source.Transport() here.
+if err := source.Close(); err != nil {
+    t.Fatal(err)
+}
+ready := tpmsimtest.Checkpoint(t, source)
+
+device := tpmsimtest.NewPlatform(t, ready)
+tr := device.Transport()
+tpmsimtest.MeasureSHA256(t, tr, 7, []byte("firmware"), []byte("boot policy"))
+// Pass tr to the application.
+```
+
+Use `New` for enrollment or `NewPlatform` for persistent objects and `ReadClock`. Reopen with the same profile. Close before checkpointing for an orderly boot. A live checkpoint without a shutdown marker simulates power loss and clears `clockInfo.safe` on reopen.
+
+| Start with | What to do | What to check |
+|---|---|---|
+| [Known boot measurements](scenarios_test.go#L22) | Feed raw events to `MeasureSHA256` in order. | `PCRRead` returns the expected PCR 7 value. |
+| [Stale PCR policy](scenarios_test.go#L48) | On a platform device, run `PolicyPCR`, extend again, repeat the assertion. | `TPM_RC_PCR_CHANGED`. Use `Capture(2)` to see why. |
+| [Loaded storage key](scenarios_test.go#L82) | Run `CreatePrimary` with `ECCSRKTemplate` after opening. | `ReadPublic` returns the same Name. Flush when done. |
+| [Persistent storage key](scenarios_test.go#L149) | On a platform device, run `CreatePrimary` and `EvictControl`, then close and checkpoint. | `ReadPublic` returns the original Name at the persistent handle. `ReadClock` reports a safe clock. |
+| [One transient failure](scenarios_test.go#L99) | Inject `FaultRetry` once for `PCRRead`. | The extend succeeds. Only the first read needs retrying. |
+| [Two devices, one vendor](fixtures_test.go#L17) | Reuse `vendor` to manufacture both. | Same trusted issuer, different EKs. |
+| [Untrusted lookalike](fixtures_test.go#L17) | Call `NewVendor` again with the same identity. Keep the first pool. | Issuer validation fails. |
+| [Right issuer, wrong key](scenarios_test.go#L117) | Select `KeyMismatch` from `EKFixtures()`. | The issuer signed the certificate for a different EK. |
+| [Independent NV copies](fixtures_test.go#L82) | Define and write an index, checkpoint, then open twice with `ready`. | A write on one copy leaves the other unchanged. |
+
+Run one recipe from the repository root, or omit `-run` for the whole catalog.
+
+```sh
+go -C tpmsim test -count=1 -v -run '^TestMeasuredBoot$' ./tpmsimtest
+```
+
+**Already have event digests?** Use `tpm2.PCRExtend` directly. [MeasureSHA256](measure.go) hashes each raw event once and sends one extend per event. Running it twice on the same device extends twice.
+
+**Already have a test CA?** Use `tpmsim.WithEKCA` and `tpmsim.WithVendor`. Pin the root independently. The generated vendor has no revocation source for its intermediate. Supply your own chain and collateral when the verifier requires revocation checks throughout the path.

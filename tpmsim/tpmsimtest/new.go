@@ -1,4 +1,5 @@
-// Package tpmsimtest opens simulators with cleanup owned by a Go test.
+// Package tpmsimtest helps Go tests open devices, provision vendor trust,
+// reuse persistent state and measure boot events through a TPM transport.
 package tpmsimtest
 
 import (
@@ -11,7 +12,19 @@ import (
 // Use tpmsim.Open or a Builder for explicit error handling and lifecycle control.
 func New(t testing.TB, opts ...tpmsim.Option) *tpmsim.TPM {
 	t.Helper()
-	s, err := tpmsim.Open(opts...)
+	return open(t, tpmsim.DefaultProfile(), opts...)
+}
+
+// NewPlatform adds platform commands such as EvictControl and ReadClock.
+// Like New, it closes the device at test cleanup.
+func NewPlatform(t testing.TB, opts ...tpmsim.Option) *tpmsim.TPM {
+	t.Helper()
+	return open(t, tpmsim.DefaultProfile().WithPlatformCommands(), opts...)
+}
+
+func open(t testing.TB, profile tpmsim.Profile, opts ...tpmsim.Option) *tpmsim.TPM {
+	t.Helper()
+	s, err := tpmsim.NewBuilder().Profile(profile).With(opts...).Open()
 	if err != nil {
 		t.Fatalf("tpmsim: %v", err)
 	}

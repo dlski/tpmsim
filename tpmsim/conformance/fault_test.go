@@ -443,15 +443,7 @@ func TestFaultWrongEKCert(t *testing.T) {
 	if publicEqual(cert.PublicKey, s.EKPublic(tpmsim.EKECCP256)) {
 		t.Fatal("the substitute carries the EK key")
 	}
-	leaf := *cert
-	leaf.UnhandledCriticalExtensions = nil
-	if _, err := leaf.Verify(x509.VerifyOptions{
-		Roots:       rootsOf(s.EKCA()),
-		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-		CurrentTime: cert.NotBefore,
-	}); err != nil {
-		t.Fatalf("the substitute does not chain to the EK CA: %v", err)
-	}
+	verifyEKChain(t, cert, s.EKCA(), cert.NotBefore)
 
 	// Both NV commands log one event each for the fault.
 	n := 0
