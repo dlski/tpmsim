@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
@@ -64,7 +65,12 @@ func (s *protectedPolicyLockoutRawSession) Validate(_ tpm2.TPMRC, _ tpm2.TPMCC, 
 
 func protectedPolicyLockoutOpen(t *testing.T, seed string) *TPM {
 	t.Helper()
-	s, err := openWithProfile(DefaultProfile().WithPlatformCommands(), false, 0, WithSeed([]byte(seed)))
+	fixed := time.Unix(1_800_000_000, 0)
+	s, err := openWithProfile(
+		DefaultProfile().WithPlatformCommands(), false, 0,
+		WithSeed([]byte(seed)),
+		WithClock(func() time.Time { return fixed }),
+	)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
