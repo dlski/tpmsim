@@ -27,7 +27,7 @@ For a digest retry, verify the signature and check the signer, challenge, curren
 
 ## Finding a failure in the viewer
 
-Locate the AK by its Quote signer lifetime and follow the same object's references into NV_Certify. The viewer test exercises a bad index password (`0x00000AA2`, session 2), an oversized range (parameter 3) and a successful digest retry. It checks the snapshot and trace, audit JSON and rendered supervisor, command, key and register pages for synthetic authorization, nonce and NV data markers.
+Locate the AK by its Quote signer lifetime and follow the same object's references into NV_Certify. The viewer test exercises a bad index password (`0x00000AA2`, session 2), an oversized range (parameter 3) and a successful digest retry. It checks the snapshot, trace and both Audit view responses (capture and history) for synthetic authorization, nonce and NV data markers.
 
 ## Reproduce locally
 

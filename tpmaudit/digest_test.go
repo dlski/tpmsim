@@ -52,7 +52,8 @@ func TestDigestRefusalAndRetry(t *testing.T) {
 	}
 
 	viewer := Handler(d)
-	events := readView(t, viewer, 200).Events
+	c := readView(t, viewer, 200)
+	events := c.Events
 	want := []struct{ name, clause, rc, hint string }{
 		{"TPM2_Hash", "15.4", "0x000001D5", "TPM_PT_INPUT_BUFFER"},
 		{"TPM2_Hash", "15.4", "0x000003C4", "hierarchy"},
@@ -74,7 +75,7 @@ func TestDigestRefusalAndRetry(t *testing.T) {
 			requireContains(t, w.name, ev.Reason, w.hint)
 		}
 	}
-	for _, path := range []string{"/audit/capture", "/supervisor", "/commands"} {
+	for _, path := range []string{"/audit/capture", historyPath(c)} {
 		res := serve(t, viewer, "GET", path)
 		if res.Code != 200 {
 			t.Fatalf("%s returned %d", path, res.Code)

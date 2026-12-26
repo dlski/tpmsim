@@ -1,9 +1,25 @@
-// The only source of evidence is one detached response from /audit/capture.
-// Keep cursors and lifetime IDs as strings. Neither survives a stream change.
+import {
+  readCapture,
+  sameCapture,
+  adjacent,
+  exactCursor,
+  inCapture,
+  findPage,
+  rangeLabel,
+} from './history.js';
 import { node, button, text, number, link, timeKnown } from './ui.js';
 import { renderOverview, stateDetail } from './inventory.js';
 import { eventDetail } from './trace.js';
-import { matchesRow, idOf, verticalPCRIndex, renderRows } from './rows.js';
+import {
+  matchesRow,
+  idOf,
+  selectMatch,
+  blankView,
+  restoreSelection,
+  refreshSelection,
+  liveSelection,
+} from './selection.js';
+import { verticalPCRIndex, renderRows } from './rows.js';
 import { draw as drawTimeline } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
@@ -11,32 +27,29 @@ const $ = (id) => document.getElementById(id);
 const query = document.querySelector('input[type="search"]');
 /** @type {HTMLButtonElement} */
 const refreshButton = document.querySelector('button#refresh');
-const blankView = () => ({
-  mode: 'trace',
-  overview: { id: 'device', scroll: 0 },
-  trace: { id: '', q: '', refused: false, tab: 'overview', scroll: 0 },
-  state: { id: 'device', q: '', scroll: 0 },
-});
-let capture,
+// Browsing replaces only the trace window. Overview always uses the latest capture.
+let latest,
+  capture,
   visible = [],
   ui = blankView();
 const current = () => ui[ui.mode];
 const scrollArea = () => (ui.mode === 'overview' ? $('overviewPage') : $('rows'));
 const inspecting = () => ui.mode === 'state';
 const data = () => (inspecting() ? capture.Items : capture.Events);
-const defaultEvent = () => capture.Events.findLast((e) => e.Failed) || capture.Events.at(-1);
 const matches = (row) => matchesRow(row, current(), inspecting());
 
 function remember(push = false) {
-  if (!capture || !capture.Stream) return;
+  if (!capture?.Stream || $('work').hidden) return;
   current().scroll = scrollArea().scrollTop;
   const params = new URLSearchParams({ stream: capture.Stream, view: ui.mode, id: current().id });
   history[push ? 'pushState' : 'replaceState']({ stream: capture.Stream, ui }, '', '#' + params);
 }
 
 // Changing views keeps a separate query and scroll position for each list.
-function navigate(mode, id) {
+function navigate(mode, id, page = capture) {
+  if (!capture || $('work').hidden) return;
   remember();
+  capture = ui.mode === 'overview' && mode === 'trace' && id !== undefined ? latest : page;
   const switching = mode !== ui.mode;
   ui.mode = mode;
   const v = current();
@@ -59,29 +72,23 @@ function navigate(mode, id) {
 }
 
 function restore() {
-  const params = new URLSearchParams(location.hash.slice(1));
-  const stream = params.get('stream');
-  ui = blankView();
-  ui.trace.id = defaultEvent()?.Cursor || '';
-  if (!capture.Events.length) ui.mode = 'state';
-  // Reject links into another device, even when the new cursor happens to exist.
-  if (params.has('id') && (!stream || stream !== capture.Stream)) {
-    oldStream();
+  const restored = restoreSelection(capture, new URLSearchParams(location.hash.slice(1)), history.state);
+  if (!restored) return oldStream();
+  ui = restored;
+  $('work').hidden = false;
+  render();
+  if (outsidePreview(ui.trace.id)) {
+    browse(ui.trace.id, 0, true);
     return;
   }
-  $('work').hidden = false;
-  if (history.state?.stream === capture.Stream && history.state.ui) ui = { ...ui, ...history.state.ui };
-  else if (params.get('id')) {
-    ui.mode = ['overview', 'state'].includes(params.get('view')) ? params.get('view') : 'trace';
-    current().id = params.get('id');
-  }
-  render();
-  if (history.state?.ui) scrollArea().scrollTop = current().scroll;
+  if (history.state?.ui && history.state.stream === capture.Stream)
+    scrollArea().scrollTop = current().scroll;
   else centerSelection();
   remember();
 }
 
 function oldStream() {
+  cancelBrowse();
   $('work').hidden = true;
   $('boundary').textContent = '';
   $('notice').hidden = false;
@@ -114,20 +121,98 @@ function applyFilter(clear = false) {
   const v = current();
   v.q = clear ? '' : query.value;
   if (clear) v.refused = false;
-  const items = data().filter(matches);
-  if (!items.some((x) => idOf(x) === v.id)) v.id = idOf(items[0] || {}) || '';
+  selectMatch(data(), v, inspecting());
   render();
   centerSelection();
   remember();
 }
 
-function render() {
-  const state = inspecting(),
-    v = current();
-  $('notice').textContent = [capture.Atomic ? '' : 'Separate snapshot and trace reads.', capture.Notice]
+function outsidePreview(id) {
+  return inCapture(latest, id) && BigInt(id) < BigInt(latest.Events[0].Cursor);
+}
+
+let browsing;
+function cancelBrowse() {
+  browsing?.abort();
+  browsing = undefined;
+}
+
+function renderFooter() {
+  const footer = $('footer');
+  const paged = !inspecting() && inCapture(latest, adjacent(latest, -1));
+  $('shortcuts').hidden = !!paged;
+  footer.replaceChildren();
+  if (!paged) {
+    footer.textContent = inspecting()
+      ? 'Current state only'
+      : capture.Events.length
+        ? rangeLabel(capture)
+        : '';
+    return;
+  }
+  const filtered = ui.trace.q.trim() || ui.trace.refused;
+  const older = adjacent(capture, -1),
+    newer = adjacent(capture, 1);
+  if (inCapture(capture, older))
+    footer.append(button(filtered ? '← Older matches' : '← Older', '', () => browse(older, -1)));
+  footer.append(text(rangeLabel(capture)));
+  if (inCapture(latest, newer)) {
+    footer.append(button(filtered ? 'Newer matches →' : 'Newer →', '', () => browse(newer, 1)));
+    footer.append(button('Latest', '', () => browse(latest.Cursor)));
+  }
+}
+
+async function browse(cursor, direction = 0, restoring = false) {
+  cancelBrowse();
+  const request = new AbortController();
+  browsing = request;
+  const progress = text('');
+  $('footer').replaceChildren(
+    progress,
+    button('Cancel', '', () => {
+      cancelBrowse();
+      renderFooter();
+    }),
+  );
+  const result = await findPage(latest, cursor, direction, {
+    signal: request.signal,
+    matches: (event) => matchesRow(event, ui.trace, false),
+    reading: (id) => {
+      progress.textContent = 'Reading ' + number(id) + '…';
+    },
+  });
+  if (request.signal.aborted) return;
+  browsing = undefined;
+  if (result.stale) return oldStream();
+  if (result.error) {
+    renderFooter();
+    renderNotice(result.error);
+    return;
+  }
+  if (!restoring) return navigate('trace', result.cursor, result.capture);
+  capture = result.capture;
+  render();
+  centerSelection();
+  remember();
+}
+
+function renderNotice(problem = '') {
+  $('notice').textContent = [
+    refreshFailed ? 'Refresh failed. Showing the previous capture.' : '',
+    problem,
+    capture.Atomic ? '' : 'Separate snapshot and trace reads.',
+    ui.mode === 'overview' ? latest.Notice : capture.Notice,
+  ]
     .filter(Boolean)
     .join(' ');
   $('notice').hidden = !$('notice').textContent;
+}
+
+function render() {
+  cancelBrowse();
+  const state = inspecting(),
+    v = current();
+  renderNotice();
   updateControls();
   for (const id of ['overview', 'trace', 'state']) {
     if (id === ui.mode) $(id).setAttribute('aria-current', 'page');
@@ -142,7 +227,7 @@ function render() {
     document.querySelector('h1').textContent = 'Overview';
     $('timeline').hidden = true;
     visible = [];
-    renderOverview($('overviewPage'), capture, navigate);
+    renderOverview($('overviewPage'), latest, navigate);
     return;
   }
   document.querySelector('h1').textContent = state ? 'Device state' : 'Command trace';
@@ -157,6 +242,9 @@ function render() {
     ? '← Trace ' + (ui.trace.id ? number(ui.trace.id) : '')
     : 'Refused (' + capture.Events.filter((e) => e.Failed).length + ')';
   $('filter').setAttribute('aria-pressed', String(!!v.refused));
+  $('filter').title = state
+    ? 'Return to the trace'
+    : 'Refusals in this window. Use Older matches to search earlier events.';
   visible = data().filter(matches);
   const filtered = !!(v.refused || v.q);
   $('scope').textContent = state
@@ -169,7 +257,9 @@ function render() {
         : 'TPM refusals'
       : v.q
         ? 'Search results'
-        : 'Recent events';
+        : capture === latest
+          ? 'Recent events'
+          : 'Earlier events';
   $('count').textContent =
     (filtered ? visible.length + ' of ' : '') + data().length + (state ? ' resources' : ' events');
   $('clear').hidden = !filtered;
@@ -183,9 +273,7 @@ function render() {
     drawTimeline($('timeline'), capture.Events, new Set(visible.map(idOf)), v.id, (id) =>
       navigate('trace', id),
     );
-  $('footer').replaceChildren(
-    state ? 'Current state only' : link('Full history · classic viewer ↗', '/commands'),
-  );
+  renderFooter();
   renderRows($('rows'), visible, {
     mode: ui.mode,
     id: v.id,
@@ -215,21 +303,30 @@ function showEvent(event) {
 
 function emptyDetail() {
   const v = current();
-  const message = v.id
-    ? 'Selection unavailable at this boundary'
-    : !data().length
-      ? 'No records available'
-      : 'No matches';
+  const target = !inspecting() && exactCursor(v.q);
+  const missing = target && !capture.Events.some((e) => e.Cursor === target);
+  const canJump = missing && inCapture(capture, target);
+  let message = inspecting() ? 'No matches' : 'No matches in this window';
+  if (!data().length) message = 'No records available';
+  if (v.id) message = 'Selection unavailable at this boundary';
+  if (canJump) message = 'Event in another window';
+  else if (missing && BigInt(target) < BigInt(capture.Oldest)) message = 'Event expired';
   const actions = [];
-  if (v.id && data().length) {
+  if (canJump) {
+    actions.push(button('Open ' + number(target), 'btn', () => browse(target)));
+  } else if (v.id && data().length) {
     actions.push(text('The selected record is outside this view. '));
     actions.push(
       button(inspecting() ? 'Open device' : 'Open newest event', 'btn', () =>
-        navigate(ui.mode, inspecting() ? 'device' : capture.Events.at(-1).Cursor),
+        inspecting() ? navigate('state', 'device') : navigate('trace', latest.Cursor, latest),
       ),
     );
-  } else if (v.q || v.refused) actions.push(button('Clear filters', 'btn', () => applyFilter(true)));
-  else if (!inspecting()) actions.push(button('Inspect current state', 'btn', () => navigate('state')));
+  } else if (v.q || v.refused) {
+    if (!inspecting() && !target && inCapture(capture, adjacent(capture, -1)))
+      actions.push(button('Find older matches', 'btn', () => browse(adjacent(capture, -1), -1)));
+    actions.push(button('Clear filters', 'btn', () => applyFilter(true)));
+  } else if (!inspecting())
+    actions.push(button('Inspect current state', 'btn', () => navigate('state')));
   $('detail').replaceChildren(node('h2', '', message), ...actions);
 }
 
@@ -237,7 +334,9 @@ function emptyDetail() {
 // until the reader selects something. Pausing never stops the simulator.
 const livePage = new URLSearchParams(location.search).get('live') === '1';
 let following = livePage && !location.hash;
-let pending, timer;
+let pending,
+  timer,
+  refreshFailed = false;
 
 function updateControls() {
   $('live').hidden = !livePage || !!capture?.Closed;
@@ -257,7 +356,7 @@ function updateControls() {
       : following
         ? 'Live'
         : 'Paused';
-  $('boundary').textContent = status + ' · ' + number(capture.Cursor);
+  $('boundary').textContent = (refreshFailed ? 'Stale' : status) + ' · ' + number(capture.Cursor);
 }
 
 function pause() {
@@ -269,30 +368,21 @@ function pause() {
 }
 
 function showLatest(next) {
-  // Keep the last command in the inspector when the host closes the device.
-  // The close record remains selectable at the end of the list.
-  const finalCommand = next.Closed && next.Events.findLast((e) => !e.Host);
-  const target = (finalCommand || next.Events.at(-1))?.Cursor || '';
-  const unchanged =
-    capture &&
-    capture.Stream === next.Stream &&
-    capture.Cursor === next.Cursor &&
-    capture.Closed === next.Closed &&
-    capture.Notice === next.Notice;
+  const selection = liveSelection(next);
   if (
-    unchanged &&
-    $('notice').hidden &&
+    sameCapture(capture, next) &&
+    !refreshFailed &&
     ui.mode === 'trace' &&
-    ui.trace.id === target &&
+    ui.trace.id === selection.trace.id &&
     !ui.trace.q &&
     !ui.trace.refused &&
     ui.trace.tab === 'overview' &&
     !$('work').hidden
   )
     return;
-  capture = next;
-  ui = blankView();
-  ui.trace.id = target;
+  latest = capture = next;
+  refreshFailed = false;
+  ui = selection;
   $('work').hidden = false;
   render();
   centerSelection();
@@ -300,22 +390,33 @@ function showLatest(next) {
 }
 
 async function refresh() {
+  cancelBrowse();
   clearTimeout(timer);
   pending?.abort();
   const request = new AbortController();
   pending = request;
   refreshButton.disabled = true;
   try {
-    const response = await fetch('/audit/capture', { cache: 'no-store', signal: request.signal });
-    const next = await response.json();
+    const { capture: next, error } = await readCapture(request.signal);
     if (request.signal.aborted) return;
-    if (!response.ok && !next.Notice) throw new Error();
+    if (error) {
+      pause();
+      refreshFailed = true;
+      if (capture && !$('work').hidden) {
+        if (!browsing && ui.mode === 'trace') renderFooter();
+        renderNotice();
+      } else if (!capture) {
+        $('notice').hidden = false;
+        $('notice').textContent = error;
+      }
+      return;
+    }
     if (!next.Items?.length) {
       $('notice').textContent = next.Notice || 'No inspection data available.';
       $('notice').hidden = false;
       $('work').hidden = true;
       $('boundary').textContent = '';
-      capture = null;
+      latest = capture = null;
       pause();
       return;
     }
@@ -327,35 +428,20 @@ async function refresh() {
       }
       showLatest(next);
       if (next.Closed || !next.Tracing) pause();
-    } else if (!capture) {
-      capture = next;
-      restore();
     } else {
-      if (capture.Stream !== next.Stream) {
-        capture = next;
-        restore();
-        return;
-      }
-      if ($('work').hidden) {
-        capture = next;
-        restore();
-        return;
-      }
+      const restoreView = !capture || capture.Stream !== next.Stream || $('work').hidden;
+      cancelBrowse();
+      latest = capture = next;
+      refreshFailed = false;
+      if (restoreView) return restore();
       const top = $('detail').scrollTop;
-      capture = next;
-      if (!ui.trace.id && !ui.trace.q && !ui.trace.refused) ui.trace.id = defaultEvent()?.Cursor || '';
+      ui = refreshSelection(ui, next);
       render();
       centerSelection();
       $('detail').scrollTop = top;
       remember();
+      if (outsidePreview(ui.trace.id)) await browse(ui.trace.id, 0, true);
     }
-  } catch {
-    if (request.signal.aborted) return;
-    pause();
-    $('notice').hidden = false;
-    $('notice').textContent = capture
-      ? 'Refresh failed. Showing the previous capture.'
-      : 'Capture unavailable. Try refreshing.';
   } finally {
     if (pending === request) {
       pending = null;
@@ -397,7 +483,10 @@ for (const region of [$('work'), document.querySelector('nav')]) {
 updateControls();
 window.addEventListener('popstate', () => {
   pause();
-  if (capture) restore();
+  if (latest) {
+    capture = latest;
+    restore();
+  }
 });
 document.addEventListener('keydown', (e) => {
   if (!capture || $('work').hidden || ui.mode === 'overview' || e.ctrlKey || e.metaKey || e.altKey)
@@ -407,7 +496,15 @@ document.addEventListener('keydown', (e) => {
     applyFilter(true);
     return;
   }
-  if (e.target === query && e.key !== 'Enter') return;
+  if (e.target === query) {
+    if (e.key !== 'Enter') return;
+    const target = !inspecting() && exactCursor(ui.trace.q);
+    if (target && inCapture(capture, target) && !visible.length) {
+      e.preventDefault();
+      browse(target);
+      return;
+    }
+  }
   if (e.key === '/') {
     e.preventDefault();
     query.focus();

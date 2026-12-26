@@ -41,7 +41,7 @@ func TestConsumer(t *testing.T) {
 	}
 
 	viewer := tpmaudit.Handler(device)
-	for _, path := range []string{"/audit", "/audit/dm-sans.woff2", "/supervisor"} {
+	for _, path := range []string{"/audit", "/audit/dm-sans.woff2", "/audit/capture"} {
 		response := httptest.NewRecorder()
 		viewer.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusOK || response.Body.Len() == 0 {

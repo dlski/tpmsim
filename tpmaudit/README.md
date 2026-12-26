@@ -1,6 +1,6 @@
 # tpmsim audit view
 
-**For developers debugging a TPM client.** Use the browser to find a refused command, see which key or session it used and inspect the device’s current public state. The viewer is read-only and has no authentication. Keep it on a trusted loopback connection.
+**For developers debugging a TPM client.** Use the browser to find a refused command, see which key or session it used and inspect the device’s current public state. The viewer runs locally in a JavaScript-enabled browser. It is read-only and has no authentication. Keep it on a trusted loopback connection.
 
 ## Watch commands in a browser
 
@@ -20,10 +20,15 @@ Select an event to pause. **Resume** catches up. Use `-open=false` to print the 
 ## Explore a capture in Audit view
 
 - **Overview** shows counts, hierarchies, profile settings and recent commands. On a platform device, check the PCR authorization group and whether it requires a policy. Select a resource to follow it.
-- **Trace** previews up to 200 records. Open command history for older retained events. Press `/` and search for `ActivateCredential`, `#8`, `cc:0x147` or `rc:0x148`. Escape clears filters. Red marks a refusal. Read the indicated handle, session or parameter before inspecting the next event.
+- **Trace** shows up to 200 events at a time. Press `/` to search for `ActivateCredential`, `PCR 7`, `handle:0x0`, `cc:0x147` or `rc:0x148`. Escape clears filters. Handle searches include session references and recorded effects such as allocation and flush. A PCR search needs a recorded handle or effect. Selections inside command parameters are unavailable.
+- **Request & response** lists session references. A command can target a session, use it for authorization or reference a saved context. The trace combines these roles.
+- **Older** and **Newer** move through retained events. Select **Refused** and then **Older matches** to skip windows without a refusal. To jump straight to an event, enter `#410` and press Enter. The URL identifies the simulator instance and selection.
 - **State** shows the snapshot at the capture cursor. Selecting an earlier event shows its details without rewinding the device. A handle can be reused. Follow a key or session by lifetime, such as `L2`, within this device instance. A nonvolatile storage address can also be reused.
+- **Public details** compares a key or NV policy with loaded policy and trial sessions. Select a comparison to see session restrictions. A matching digest alone does not grant access. For a PCR group, check **State → Device**.
 - **Keys** show which attributes are on and what they mean together. A restricted signing key can sign TPM attestations. An endorsement certificate label identifies a provisioned slot. It says nothing about certificate validity.
 - **PCR banks** group measurements by algorithm. Search `PCR 7` to compare banks or `SHA256 PCR 7` to focus one. Arrow keys move between registers. Muted digits mean all zeros. Copy preserves every byte.
+
+If an older window has partly expired, the viewer can still open a retained event by number. If refresh fails, **Stale** marks the last successful capture until you refresh or resume.
 
 **Event order** gives each event a slot. The live example also records elapsed time. In the platform or enrollment demo below, add `-trace-timing` to enable it. Durations measure dispatch under the device lock. Gaps include time outside dispatch. Select a group to expand it. These timestamps are independent of the simulated TPM clock.
 
@@ -35,7 +40,7 @@ go -C tpmaudit run ./cmd/tpmaudit -demo platform
 
 Open the printed **Audit view** URL. The commands have already run. Find the counter in nonvolatile (NV) storage. Two increments succeeded, a write lock blocked the third, and a read still succeeded. Follow the active policy from `StartAuthSession` through `PolicyPCR` to `PolicyCommandCode`.
 
-For enrollment, use `go -C tpmaudit run ./cmd/tpmaudit -nv 768` to limit each NV transfer to 768 bytes. Use `-trace=false` for state alone. The pages at `/` and `/supervisor` work without JavaScript.
+For enrollment, use `go -C tpmaudit run ./cmd/tpmaudit -nv 768` to limit each NV transfer to 768 bytes. Use `-trace=false` for state alone. The server root redirects to `/audit`.
 
 ## Embed the view
 
@@ -63,6 +68,8 @@ The server closes with the test. `Capture` reads the snapshot and trace together
 
 ## Working on Audit view
 
-Go embeds the styles, font and native JavaScript modules in `auditui/`. No frontend build is required. `view.js` owns selection and refresh, `rows.js` handles search and navigation, `inventory.js` renders state, and `trace.js` and `timeline.js` render events. From the checkout root, run `make test-audit`.
+Go embeds the styles, font and native JavaScript modules in `auditui/`. No frontend build is required. `view.js` coordinates navigation and refresh, `selection.js` chooses records and applies filters, `history.js` reads captures and retained windows, `rows.js` draws the list, `inventory.js` renders state, and `trace.js` and `timeline.js` render events.
+
+From the checkout root, run `make test-audit`. For the search, selection and history checks, run `node --test tpmaudit/auditui_test.mjs` with a recent Node.js release. These checks use no browser or npm packages.
 
 [Local module setup](../README.md#use-from-another-module) · [Embedding example](example_test.go) · [Demo workload](examples/live/workload.go) · [Font license](auditui/OFL.txt)

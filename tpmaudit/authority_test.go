@@ -6,7 +6,7 @@ import (
 	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
 
-func TestSupervisorAuthorityAndRestrictions(t *testing.T) {
+func TestAuthorityAndRestrictions(t *testing.T) {
 	snap := emptySnapshot()
 	snap.Startup.Started = true
 	snap.Startup.OwnerEnabled = true
@@ -21,8 +21,7 @@ func TestSupervisorAuthorityAndRestrictions(t *testing.T) {
 		{Handle: 0x02000001, Lifetime: 4, Auditing: true, ExclusiveAudit: true},
 	}
 	h := Handler(&staticSource{snap: snap})
-	home := serve(t, h, "GET", "/").Body.String()
-	requireContains(t, "home", home, "Owner on", "Clear disabled", "7 attempts", "Lockout authorization", "Disabled")
-	supervisor := serve(t, h, "GET", "/supervisor").Body.String()
-	requireContains(t, "supervisor", supervisor, "Event sequence", "External public key", "PolicyPassword", "nameHash set", "Physical presence required", "NV must be unwritten", "Exclusive TPM audit")
+	body := serve(t, h, "GET", "/audit/capture").Body.String()
+	requireContains(t, "device", body, `["Owner","On"]`, `["Clear command","Disabled"]`, `["Failed attempts","0 of 7"]`, `["Lockout authorization","Disabled"]`)
+	requireContains(t, "session", body, "Event sequence", "External public key", "PolicyPassword", "nameHash set", "Physical presence required", "NV must be unwritten", "Exclusive TPM audit")
 }

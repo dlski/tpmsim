@@ -69,12 +69,10 @@ func run(traceOn bool, nvLimit, port int, demo string, opts ...tpmsim.Option) er
 	}
 	defer device.Close()
 
-	path := "/"
 	if demo == "platform" {
 		if err := platformDemo(device); err != nil {
 			return err
 		}
-		path = "/supervisor"
 	} else {
 		summary, err := enroll(device)
 		if err != nil {
@@ -90,7 +88,6 @@ func run(traceOn bool, nvLimit, port int, demo string, opts ...tpmsim.Option) er
 	}
 	defer ln.Close()
 	fmt.Printf("tpmsim · Audit view: http://%s/audit\n", ln.Addr().String())
-	fmt.Printf("Classic viewer (no JavaScript): http://%s%s\n", ln.Addr().String(), path)
 
 	srv := &http.Server{
 		Handler:           tpmaudit.Handler(device),

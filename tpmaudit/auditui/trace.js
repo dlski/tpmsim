@@ -7,7 +7,6 @@ import {
   operation,
   tone,
   result,
-  link,
   identity,
   timeKnown,
   gap,
@@ -56,6 +55,20 @@ export function eventDetail(detail, e, capture, { currentTab, selectTab, navigat
     detail.append(node('p', 'warning', 'Record truncated. Some fields and effects may be missing.'));
   if (e.Failed) detail.append(node('div', 'error', e.Result + ' · ' + e.RC));
   if (e.Reason) detail.append(node('p', 'story', e.Reason));
+  const device = capture.Items.find((item) => item.ID === 'device');
+  const member = e.PCRs?.find((index) => device?.PCRGroup?.includes(index));
+  if (member !== undefined && e.PCRAuthFailure) {
+    const policy = device.Policy
+      ? 'A policy is set in this snapshot. Compare the session digest and restrictions.'
+      : 'The group has no policy in this snapshot. Check for a later policy change.';
+    detail.append(
+      section(
+        'PCR ' + member + ' authorization at ' + number(capture.Cursor),
+        text('Shared group · PCR ' + device.PCRGroup.join(', ') + '. ' + policy),
+        button('Inspect current PCR policy →', 'jump', () => navigate('state', 'device')),
+      ),
+    );
+  }
   if (e.Faults?.length) detail.append(section('Injected faults', ...lines(e.Faults)));
   if (currentTab === 'fields' && !e.Host) {
     detail.append(
@@ -69,7 +82,14 @@ export function eventDetail(detail, e, capture, { currentTab, selectTab, navigat
       ),
     );
     if (e.Handles?.length) detail.append(section('Handles', ...lines(e.Handles)));
-    if (e.Sessions?.length) detail.append(section('Authorization sessions', ...lines(e.Sessions)));
+    if (e.Sessions?.length)
+      detail.append(
+        section(
+          'Session references',
+          ...lines(e.Sessions),
+          text('Includes command targets, authorization sessions and saved contexts.', 'caption'),
+        ),
+      );
     detail.append(
       section(
         'Response',
@@ -92,6 +112,7 @@ export function eventDetail(detail, e, capture, { currentTab, selectTab, navigat
           ...(e.Effects?.length ? lines(e.Effects) : [text('No effect recorded', 'caption')]),
         ),
       );
+    if (e.Values?.length) detail.append(section('Recorded public values', facts(e.Values)));
     detail.append(facts([['TPM clock', e.Clock + ' ms']]));
     if (e.Failed && e.Refs.length) {
       // Shared lifetimes or addresses show context, never proof of causation.
@@ -130,15 +151,8 @@ export function eventDetail(detail, e, capture, { currentTab, selectTab, navigat
       detail.append(section('Related resources at ' + number(capture.Cursor), ...refs));
     }
   }
-  const links = node(
-    'div',
-    'sources',
-    link(
-      'Command record · classic viewer ↗',
-      '/commands/' + e.Cursor + '?stream=' + encodeURIComponent(capture.Stream),
-    ),
-  );
-  if (e.Reference)
-    links.append(tcg(3, e.Reference.Page, '§' + e.Reference.Clause + ' · Table ' + e.Reference.Table));
-  detail.append(links);
+  if (e.Reference) {
+    const ref = e.Reference;
+    detail.append(node('div', 'sources', tcg(3, ref.Page, '§' + ref.Clause + ' · Table ' + ref.Table)));
+  }
 }

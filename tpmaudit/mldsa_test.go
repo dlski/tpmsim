@@ -106,15 +106,13 @@ func TestMLDSARefusalAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireRedacted(t, "snapshot and trace", raw, secret, wrong, data, nonce)
-	for _, path := range []string{"/audit/capture", "/supervisor", "/commands", "/keys", "/registers"} {
+	for _, path := range []string{"/audit/capture", historyPath(c)} {
 		res := serve(t, h, "GET", path)
 		if res.Code != 200 {
 			t.Fatalf("%s returned %d", path, res.Code)
 		}
 		requireRedacted(t, path, res.Body.Bytes(), secret, wrong, data, nonce)
-		if path == "/supervisor" {
-			requireContains(t, path, res.Body.String(), "Parameter 3 (size)", "session 2")
-		}
+		requireContains(t, path, res.Body.String(), "Parameter 3 (size)", "session 2")
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -57,6 +58,7 @@ func (s *staticSource) TraceAfter(cursor uint64, limit int) (inspect.Page, error
 		}
 	}
 	page := inspect.Page{
+		Stream: s.snap.Observation.Stream, Enabled: true,
 		Closed:       s.pageClosed,
 		OldestCursor: oldest,
 		LatestCursor: latest,
@@ -392,438 +394,6 @@ func requireNotContains(t *testing.T, label, body string, unwanted ...string) {
 	}
 }
 
-func TestEmptyStatesAndTraceDisabled(t *testing.T) {
-	src := &staticSource{snap: emptySnapshot()}
-	h := Handler(src)
-
-	cases := []struct {
-		path string
-		want []string
-	}{
-		{"/", []string{"Overview", "No algorithms reported", "0 / 3", "Tracing is enabled; no records have been observed yet."}},
-		{"/keys", []string{"No manufactured EKs reported", "No persistent objects reported", "No transient objects loaded", "No retained events yet"}},
-		{"/sessions", []string{"No active sessions", "No policy-bearing targets", "No retained events yet", "Digest equality alone does not establish authorization."}},
-		{"/registers", []string{"No PCR values reported", "No NV indices defined"}},
-		{"/commands", []string{"No commands observed yet", "Trace records", "limit 200"}},
-	}
-	for _, tc := range cases {
-		rr := serve(t, h, http.MethodGet, tc.path)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s: status %d", tc.path, rr.Code)
-		}
-		requireContains(t, "empty "+tc.path, rr.Body.String(), tc.want...)
-	}
-
-	// Tracing disabled is distinct from enabled-but-empty.
-	emptyOff := emptySnapshot()
-	emptyOff.Observation.Trace.Enabled = false
-	srcOff := &staticSource{snap: emptyOff}
-	hOff := Handler(srcOff)
-	for _, path := range []string{"/keys", "/sessions", "/commands"} {
-		rr := serve(t, hOff, http.MethodGet, path)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s (trace off): status %d", path, rr.Code)
-		}
-		requireContains(t, "trace off "+path, rr.Body.String(), "Tracing is disabled")
-	}
-	rr := serve(t, hOff, http.MethodGet, "/")
-	requireContains(t, "trace off overview", rr.Body.String(), "Tracing is disabled for this open instance.")
-	rr = serve(t, hOff, http.MethodGet, "/commands/1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET detail (trace off): status %d", rr.Code)
-	}
-	requireContains(t, "trace off detail", rr.Body.String(), "Tracing disabled")
-	if srcOff.traceCall != 0 {
-		t.Fatalf("TraceAfter called %d times while trace is disabled", srcOff.traceCall)
-	}
-}
-
-func TestPopulatedPages(t *testing.T) {
-	src := &staticSource{snap: populatedSnapshot(), records: populatedRecords()}
-	h := Handler(src)
-
-	rr := serve(t, h, http.MethodGet, "/")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /: status %d", rr.Code)
-	}
-	overview := rr.Body.String()
-	requireContains(t, "overview", overview,
-		"TEST", "Fixture TP", "0x00020000_00000003", "1.85 (185)",
-		"768 bytes", "1.500 s (1500 ms)", "Reset count", "Restart count",
-		"Safe: Yes", "Not locked out", "SHA-256", "RSA",
-		"aria-label=\"Loaded objects\"", "aria-label=\"Loaded sessions\"",
-		"aria-label=\"Trace ring\"", "Host reset", "/commands/8",
-		"1 / 5", "1 persistent object(s)")
-	requireNotContains(t, "overview capacity", overview, "2 / 5")
-
-	rr = serve(t, h, http.MethodGet, "/keys")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /keys: status %d", rr.Code)
-	}
-	keys := rr.Body.String()
-	requireContains(t, "keys", keys,
-		"RSA-2048 (L-1)", "ECC P-256 (L-2)", "Persistent", "000baabb",
-		"Persistent objects", "Persistent object", "0x81000001", "000bface",
-		"0a0b", "Loaded transient objects",
-		"0x80000000", "#3", "fixedParent", "restricted", "sign",
-		"01020304", "Object created (wrapped, not loaded)",
-		"Object loaded / installed", "Object flushed", "0x80000001")
-
-	rr = serve(t, h, http.MethodGet, "/sessions")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /sessions: status %d", rr.Code)
-	}
-	sessions := rr.Body.String()
-	requireContains(t, "sessions", sessions,
-		"Active sessions", "Policy", "Trial", "SHA-256", "01020304",
-		"Compare sessions", "Policy digest updated", "Session continued (nonce rotated)",
-		"Session flushed", "Digest equality alone does not establish authorization.",
-		"#6", "0x03000002")
-
-	rr = serve(t, h, http.MethodGet, "/sessions?object=object-3")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /sessions?object=object-3: status %d", rr.Code)
-	}
-	compare := rr.Body.String()
-	requireContains(t, "session compare", compare,
-		"Policy digest comparison", "Digest matches", "Different",
-		"Transient object", "01020304", "0909")
-
-	rr = serve(t, h, http.MethodGet, "/sessions?object=missing")
-	requireContains(t, "session compare missing", rr.Body.String(), "was not found in this snapshot")
-
-	rr = serve(t, h, http.MethodGet, "/registers")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /registers: status %d", rr.Code)
-	}
-	registers := rr.Body.String()
-	requireContains(t, "registers", registers,
-		"PCR update counter", "7", "SHA-256", "0x000B", "0x000C", "abababab",
-		"id=\"pcr-000b-0\"", "EK certificate · ECC P-256 (L-2)",
-		"0x01C0000A", "798 bytes", "Written", "Not written",
-		"id=\"nv-01c0000a\"", "NO_DA", "deadbeef", "000b0c0d")
-
-	rr = serve(t, h, http.MethodGet, "/commands")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /commands: status %d", rr.Code)
-	}
-	commands := rr.Body.String()
-	requireContains(t, "commands", commands,
-		"TPM2_NV_Read", "TPM2_PolicySecret", "TPM2_Create", "TPM2_Load",
-		"TPM2_FlushContext", "Host reset", "TPM_RC_SUCCESS", "TPM_RC_AUTH_FAIL",
-		"0x98E", "retry", "Policy digest updated", "Session continued (nonce rotated)",
-		"Created (not loaded)", "Truncated", "session_lifetime=2",
-		"Cursors 1–8")
-}
-
-func TestFiltersAndGaps(t *testing.T) {
-	src := &staticSource{snap: populatedSnapshot(), records: populatedRecords()}
-	h := Handler(src)
-
-	rr := serve(t, h, http.MethodGet, "/commands?op=NV_Read")
-	body := rr.Body.String()
-	requireContains(t, "op filter", body, "TPM2_NV_Read", "1 of 8 fetched")
-	requireNotContains(t, "op filter", body, "TPM2_PolicySecret", "TPM2_Create")
-
-	rr = serve(t, h, http.MethodGet, "/commands?handle=0x80000001")
-	body = rr.Body.String()
-	requireContains(t, "handle filter", body, "TPM2_Load", "TPM2_FlushContext")
-	requireNotContains(t, "handle filter", body, "TPM2_NV_Read")
-
-	rr = serve(t, h, http.MethodGet, "/commands?session=0x03000001&session_lifetime=4")
-	body = rr.Body.String()
-	requireContains(t, "session filter", body, "TPM2_Create", "TPM2_Load")
-	requireNotContains(t, "session filter", body, "TPM2_NV_Read")
-
-	// The same handle with a different lifetime must not match another
-	// installation's session.
-	rr = serve(t, h, http.MethodGet, "/commands?session=0x03000000&session_lifetime=4")
-	body = rr.Body.String()
-	requireContains(t, "session lifetime filter", body, "No records match these filters")
-	requireNotContains(t, "session lifetime filter", body, "TPM2_NV_Read", "TPM2_PolicySecret")
-
-	rr = serve(t, h, http.MethodGet, "/commands?session=0x03000000")
-	body = rr.Body.String()
-	requireContains(t, "session handle filter", body, "TPM2_NV_Read", "TPM2_PolicySecret")
-	requireNotContains(t, "session handle filter", body, "TPM2_Create")
-
-	rr = serve(t, h, http.MethodGet, "/commands?result=success")
-	body = rr.Body.String()
-	requireContains(t, "success filter", body, "TPM2_NV_Read", "TPM2_Create")
-	requireNotContains(t, "success filter", body, "TPM2_Load", "Host reset", "TPM_RC_AUTH_FAIL")
-
-	rr = serve(t, h, http.MethodGet, "/commands?result=error")
-	body = rr.Body.String()
-	requireContains(t, "error filter", body, "TPM2_Load", "TPM_RC_AUTH_FAIL", "retry")
-	requireNotContains(t, "error filter", body, "TPM2_NV_Read", "TPM2_Create")
-
-	rr = serve(t, h, http.MethodGet, "/commands?handle=not-a-number&result=weird")
-	body = rr.Body.String()
-	requireContains(t, "invalid filters", body,
-		"Handle filter must be a hexadecimal or decimal number and was ignored.",
-		"Result filter must be success or error and was ignored.",
-		"TPM2_NV_Read")
-
-	rr = serve(t, h, http.MethodGet, "/commands?limit=2")
-	body = rr.Body.String()
-	requireContains(t, "pagination", body, "Next records", "cursor=2", "limit=2", "2 of 2 fetched")
-	requireNotContains(t, "pagination", body, "TPM2_Create")
-
-	// A wrapped ring reports the gap relative to the reader's cursor.
-	gapSrc := &staticSource{
-		snap:    populatedSnapshot(),
-		records: populatedRecords(),
-		oldest:  4,
-		latest:  8,
-	}
-	gapHandler := Handler(gapSrc)
-	rr = serve(t, gapHandler, http.MethodGet, "/commands")
-	body = rr.Body.String()
-	requireContains(t, "gap", body, "Trace gap", "3 record(s) were missed", "oldest retained cursor 4")
-
-	rr = serve(t, gapHandler, http.MethodGet, "/commands/2")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET expired detail: status %d, want 404", rr.Code)
-	}
-	requireContains(t, "expired detail", rr.Body.String(), "Record expired", "Cursor 2 is older than the retained trace ring", "Oldest retained cursor is 4")
-}
-
-func TestDetailPathQueryAndLifecycle(t *testing.T) {
-	src := &staticSource{snap: populatedSnapshot(), records: populatedRecords()}
-	h := Handler(src)
-
-	for _, target := range []string{"/commands/2", "/commands?detail=2"} {
-		rr := serve(t, h, http.MethodGet, target)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s: status %d", target, rr.Code)
-		}
-		body := rr.Body.String()
-		requireContains(t, "detail "+target, body,
-			"Command detail", "Record #2", "TPM2_PolicySecret", "0x00000151",
-			"TPM_RC_SUCCESS", "0x000", "Policy digest updated", "aabbcc",
-			"0x03000000", "#2", "session_lifetime=2",
-			"Referenced as session lifetime #2.", "No device lifetime for this handle.",
-			"Observation lifetime assigned on installation")
-	}
-
-	rr := serve(t, h, http.MethodGet, "/commands/4")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /commands/4: status %d", rr.Code)
-	}
-	body := rr.Body.String()
-	requireContains(t, "error detail", body,
-		"TPM2_Load", "TPM_RC_AUTH_FAIL", "0x98E", "retry",
-		"Some fields truncated", "Allocated", "0x80000001", "#5", "#3",
-		"000bbeef", "Effects remain visible even if response authorization later failed",
-		"session_lifetime=4", "No device lifetime for this handle.")
-
-	rr = serve(t, h, http.MethodGet, "/commands/8")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /commands/8: status %d", rr.Code)
-	}
-	body = rr.Body.String()
-	requireContains(t, "lifecycle detail", body,
-		"Host lifecycle event", "Host reset", "This record carried no handles.",
-		"No session references were recorded for this record.",
-		"No faults fired for this record.", "No public effects recorded")
-	requireNotContains(t, "lifecycle detail", body, "TPM_RC_SUCCESS")
-
-	rr = serve(t, h, http.MethodGet, "/commands/99")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET /commands/99: status %d, want 404", rr.Code)
-	}
-	requireContains(t, "detail new cursor", rr.Body.String(), "Record unavailable", "newer than the latest observed record")
-
-	rr = serve(t, h, http.MethodGet, "/commands/not-a-cursor")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET /commands/not-a-cursor: status %d, want 404", rr.Code)
-	}
-	requireContains(t, "detail invalid cursor", rr.Body.String(), "Record not found", "cursor is not valid")
-
-	// A detail request for a cursor that is beyond the retained page but not
-	// present must not invent a record.
-	srcEmpty := &staticSource{snap: populatedSnapshot(), records: nil, latest: 0}
-	rr = serve(t, Handler(srcEmpty), http.MethodGet, "/commands/1")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET detail with empty trace: status %d, want 404", rr.Code)
-	}
-	requireContains(t, "detail empty trace", rr.Body.String(), "Record unavailable", "No records have been observed yet.")
-}
-
-func TestDisabledClosedAndErrors(t *testing.T) {
-	disabled := &staticSource{snapErr: inspect.ErrDisabled}
-	hDisabled := Handler(disabled)
-	for _, path := range []string{"/", "/keys", "/sessions", "/registers", "/commands", "/commands/2"} {
-		rr := serve(t, hDisabled, http.MethodGet, path)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s (disabled): status %d", path, rr.Code)
-		}
-		requireContains(t, "disabled "+path, rr.Body.String(), "Observation disabled", "without inspection enabled")
-	}
-	if disabled.traceCall != 0 {
-		t.Fatalf("TraceAfter called %d times on disabled observation", disabled.traceCall)
-	}
-
-	closedSnap := populatedSnapshot()
-	closedSnap.Instance.Closed = true
-	closed := &staticSource{snap: closedSnap, records: populatedRecords(), pageClosed: true}
-	hClosed := Handler(closed)
-	dataWants := map[string]string{
-		"/":           "Host reset",
-		"/keys":       "RSA-2048 (L-1)",
-		"/sessions":   "Active sessions",
-		"/registers":  "deadbeef",
-		"/commands":   "TPM2_NV_Read",
-		"/commands/2": "TPM2_PolicySecret",
-	}
-	for path, want := range dataWants {
-		rr := serve(t, hClosed, http.MethodGet, path)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s (closed): status %d", path, rr.Code)
-		}
-		requireContains(t, "closed "+path, rr.Body.String(), "Closed.", "last retained view", want)
-	}
-
-	// Closed with tracing disabled still keeps the snapshot and the closed banner.
-	closedOffSnap := emptySnapshot()
-	closedOffSnap.Instance.Closed = true
-	closedOffSnap.Observation.Trace.Enabled = false
-	rr := serve(t, Handler(&staticSource{snap: closedOffSnap}), http.MethodGet, "/commands")
-	requireContains(t, "closed trace off", rr.Body.String(), "Closed.", "Tracing is disabled")
-
-	// A source error is reported generically and never echoed.
-	marker := "SECRET_ERROR_TEXT_4c21"
-	fatal := &staticSource{snapErr: errors.New("boom " + marker)}
-	rr = serve(t, Handler(fatal), http.MethodGet, "/")
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("GET / (source error): status %d, want 500", rr.Code)
-	}
-	requireContains(t, "source error", rr.Body.String(), "View unavailable", "could not provide a snapshot")
-	requireNotContains(t, "source error", rr.Body.String(), marker, "boom")
-}
-
-func TestEscaping(t *testing.T) {
-	snap := populatedSnapshot()
-	snap.Persistent.Vendor.Model = `<script>alert("model")</script>`
-	snap.Persistent.Vendor.Manufacturer = `A&B<`
-	records := populatedRecords()
-	records[0].CommandName = `<img src=x onerror=alert(1)>`
-	records[0].Faults = []string{`<script>alert("fault")</script>`}
-	records[0].Effects = []inspect.Effect{{Kind: `<b onmouseover=alert(2)>weird</b>`}}
-
-	src := &staticSource{snap: snap, records: records}
-	h := Handler(src)
-
-	rr := serve(t, h, http.MethodGet, "/")
-	body := rr.Body.String()
-	requireContains(t, "escape overview", body, "&lt;script&gt;")
-	requireNotContains(t, "escape overview", body, `<script>alert("model")</script>`, `<script>`)
-
-	rr = serve(t, h, http.MethodGet, "/commands")
-	body = rr.Body.String()
-	requireContains(t, "escape commands", body,
-		"&lt;img src=x onerror=alert(1)&gt;",
-		"&lt;script&gt;alert(",
-		"&lt;b onmouseover=alert(2)&gt;weird&lt;/b&gt;")
-	requireNotContains(t, "escape commands", body,
-		`<img src=x`, `<script>alert("fault")</script>`, `<b onmouseover`)
-
-	rr = serve(t, h, http.MethodGet, "/keys")
-	requireNotContains(t, "escape keys", rr.Body.String(), "<script>", "<img")
-}
-
-func TestNoLeakage(t *testing.T) {
-	marker := "PRIVATE_MATERIAL_7f3c9a"
-	snap := populatedSnapshot()
-	snap.Persistent.EKs[0].Public.Raw = []byte(marker)
-	snap.Persistent.NV[0].Raw = []byte(marker)
-	snap.Persistent.Objects[0].Public.Raw = []byte(marker)
-	snap.Startup.Objects[0].Public.Raw = []byte(marker)
-	src := &staticSource{snap: snap, records: populatedRecords()}
-	h := Handler(src)
-
-	for _, path := range []string{"/", "/keys", "/sessions", "/registers", "/commands", "/commands/2", "/commands/4"} {
-		rr := serve(t, h, http.MethodGet, path)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s: status %d", path, rr.Code)
-		}
-		body := rr.Body.String()
-		requireNotContains(t, "leak "+path, body, marker, "SECRET_RAW_EK_MARKER", "SECRET_RAW_NV_MARKER", "SECRET_RAW_OBJ_MARKER", "SECRET_RAW_PERSISTENT_MARKER")
-	}
-
-	traceMarker := "SECRET_TRACE_ERROR_9b12"
-	traceErr := &staticSource{snap: populatedSnapshot(), traceErr: errors.New("trace failed: " + traceMarker)}
-	hTraceErr := Handler(traceErr)
-	rr := serve(t, hTraceErr, http.MethodGet, "/commands")
-	requireContains(t, "trace error commands", rr.Body.String(), "Trace unavailable")
-	requireNotContains(t, "trace error commands", rr.Body.String(), traceMarker, "trace failed")
-	rr = serve(t, hTraceErr, http.MethodGet, "/keys")
-	requireContains(t, "trace error keys", rr.Body.String(), "Trace history unavailable")
-	requireNotContains(t, "trace error keys", rr.Body.String(), traceMarker)
-	rr = serve(t, hTraceErr, http.MethodGet, "/sessions")
-	requireContains(t, "trace error sessions", rr.Body.String(), "Trace history unavailable")
-	requireNotContains(t, "trace error sessions", rr.Body.String(), traceMarker)
-	rr = serve(t, hTraceErr, http.MethodGet, "/commands/2")
-	requireContains(t, "trace error detail", rr.Body.String(), "Record unavailable")
-	requireNotContains(t, "trace error detail", rr.Body.String(), traceMarker, "trace failed")
-}
-
-func TestMethodsAssetsAndRouting(t *testing.T) {
-	src := &staticSource{snap: populatedSnapshot(), records: populatedRecords()}
-	h := Handler(src)
-
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
-		rr := serve(t, h, method, "/")
-		if rr.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("%s /: status %d, want 405", method, rr.Code)
-		}
-		if got := rr.Header().Get("Allow"); got != "GET, HEAD" {
-			t.Fatalf("%s /: Allow = %q", method, got)
-		}
-		requireContains(t, "method "+method, rr.Body.String(), "Method not allowed", "read-only GET and HEAD")
-	}
-	if src.snapshotCall != 0 || src.traceCall != 0 {
-		t.Fatalf("source called for rejected methods: snapshot=%d trace=%d", src.snapshotCall, src.traceCall)
-	}
-
-	rr := serve(t, h, http.MethodHead, "/")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("HEAD /: status %d", rr.Code)
-	}
-	if rr.Body.Len() != 0 {
-		t.Fatalf("HEAD / returned %d body bytes", rr.Body.Len())
-	}
-	if !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html") {
-		t.Fatalf("HEAD / Content-Type = %q", rr.Header().Get("Content-Type"))
-	}
-	if rr.Header().Get("Content-Length") == "" {
-		t.Fatal("HEAD / did not set Content-Length")
-	}
-	if rr.Header().Get("Content-Security-Policy") == "" {
-		t.Fatal("HEAD / did not set Content-Security-Policy")
-	}
-
-	for _, target := range []string{"/", "/keys", "/sessions", "/registers", "/commands", "/commands/2"} {
-		rr = serve(t, h, http.MethodGet, target)
-		body := strings.ToLower(rr.Body.String())
-		for _, bad := range []string{"<script", "<link", "<iframe", "http://", "https://", "javascript:", " src="} {
-			if strings.Contains(body, bad) {
-				t.Errorf("GET %s contains forbidden asset/script marker %q", target, bad)
-			}
-		}
-	}
-
-	rr = serve(t, h, http.MethodGet, "/does-not-exist")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET /does-not-exist: status %d, want 404", rr.Code)
-	}
-	requireContains(t, "not found", rr.Body.String(), "Page not found")
-	rr = serve(t, h, http.MethodGet, "/commands/")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET /commands/: status %d, want 404", rr.Code)
-	}
-}
-
 func TestCommandLabels(t *testing.T) {
 	cases := map[uint32]string{
 		0x120: "TPM2_EvictControl",
@@ -848,14 +418,6 @@ func TestCommandLabels(t *testing.T) {
 	}
 }
 
-func TestNilSource(t *testing.T) {
-	rr := serve(t, Handler(nil), http.MethodGet, "/")
-	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("GET / with nil source: status %d, want 503", rr.Code)
-	}
-	requireContains(t, "nil source", rr.Body.String(), "View unavailable", "No observation source is configured.")
-}
-
 type previewSource struct {
 	*staticSource
 	captures int
@@ -869,24 +431,59 @@ func (s *previewSource) Capture(recent int) (inspect.Snapshot, inspect.Page, err
 	return s.snap, inspect.Page{Enabled: true, Stream: s.snap.Observation.Stream, LatestCursor: 40, Records: []inspect.Record{{Cursor: 40, Kind: inspect.RecordCommand, Command: 0x162, CommandName: "TPM2_ContextSave"}}}, nil
 }
 
-func TestCoherentPreview(t *testing.T) {
-	snap := populatedSnapshot()
-	snap.Observation.Stream = "instance"
-	snap.Observation.Cursor = 40
-	snap.Startup.SavedSessions = []inspect.SavedSession{{Handle: 0x02000003, Lifetime: 90, Sequence: 7}}
-	snap.Startup.Sessions = []inspect.Session{{Handle: 0x03000004, Lifetime: 91, Type: inspect.SessionPolicy, CommandCode: 0x15e, HasCPHash: true, SymmetricBits: 128, PCRCounter: 22}}
-	src := &previewSource{staticSource: &staticSource{snap: snap}}
+func historyPath(c auditCapture) string {
+	return "/audit/history?stream=" + url.QueryEscape(c.Stream) + "&first=" + c.Events[0].Cursor + "&last=" + c.Cursor
+}
+
+func TestSingleViewer(t *testing.T) {
+	src := &staticSource{snap: emptySnapshot()}
 	h := Handler(src)
-	for _, path := range []string{"/", "/keys", "/sessions"} {
-		res := serve(t, h, http.MethodGet, path)
-		if res.Code != 200 {
-			t.Fatal(path, res.Code)
+	for _, method := range []string{"GET", "HEAD"} {
+		root := serve(t, h, method, "/")
+		if root.Code != http.StatusFound || root.Header().Get("Location") != "/audit" {
+			t.Fatalf("root %s: %v", method, root)
 		}
-		if path == "/sessions" {
-			requireContains(t, "reservations and assertions", res.Body.String(), "Saved sessions", "sequence 7", "previous lifetime 90", "PCR generation 22", "AES-128 CFB", "Command parameters fixed")
+		for _, path := range []string{"/keys", "/supervisor", "/registers", "/sessions", "/commands", "/commands?detail=2", "/commands/2", "/audit/index.html", "/audit/../go.mod"} {
+			if got := serve(t, h, method, path).Code; got != 404 {
+				t.Errorf("%s %s returned %d", method, path, got)
+			}
 		}
 	}
-	if src.snapshotCall != 0 || src.traceCall != 0 || src.captures != 3 {
-		t.Fatal("preview was assembled from two instants")
+	for _, path := range []string{"/", "/audit", "/audit/capture", "/audit/history"} {
+		rr := serve(t, h, "POST", path)
+		if rr.Code != 405 || rr.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("POST %s = %d", path, rr.Code)
+		}
+	}
+	if src.snapshotCall+src.traceCall != 0 {
+		t.Fatal("route lookup read the simulator")
+	}
+}
+
+func TestReadOnlyBoundaries(t *testing.T) {
+	snap := emptySnapshot()
+	snap.Observation.Stream = "open"
+	src := &staticSource{snap: snap}
+	h := Handler(src)
+	if c := readView(t, h, 200); len(c.Events) != 0 || !strings.Contains(c.Notice, "No events") {
+		t.Fatal(c.Notice)
+	}
+	src.snap.Instance.Closed = true
+	src.snap.Observation.Trace.Enabled = false
+	calls := src.traceCall
+	if c := readView(t, h, 200); !c.Closed || c.Tracing || src.traceCall != calls {
+		t.Fatal("disabled trace was read")
+	}
+	src.snap.Observation.Trace.Enabled = true
+	src.traceErr = errors.New("private-error")
+	if c := readView(t, h, 200); len(c.Events) > 0 || len(c.Items) == 0 {
+		t.Fatal("trace error lost current state")
+	}
+	src.snap.Persistent.Vendor.Model = "<script>test</script>"
+	raw := serve(t, h, "GET", "/audit/capture")
+	requireNotContains(t, "capture", raw.Body.String(), "<script>", "private-error")
+	head := serve(t, h, "HEAD", "/audit/capture")
+	if head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Length") != raw.Header().Get("Content-Length") {
+		t.Fatal("HEAD capture differs")
 	}
 }

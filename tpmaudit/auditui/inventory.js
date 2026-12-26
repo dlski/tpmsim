@@ -10,26 +10,26 @@ import {
   bankCode,
   identity,
   eventJump,
+  resourceLabels,
 } from './ui.js';
-import { fact, publicDetails, stateReferences } from './details.js';
+import { fact, facts, publicDetails, stateReferences } from './details.js';
 import { attributeDetail } from './attributes.js';
 
 export function renderOverview(root, snapshot, navigate) {
   const items = snapshot.Items || [];
   const events = snapshot.Events || [];
   const device = items.find((item) => item.ID === 'device') || {};
-  const groups = ['Keys & objects', 'Sessions', 'NV indices', 'PCRs'];
-  const resources = groups.map((group) => {
-    const rows = items.filter((item) => item.Group === group);
+  const resources = Object.entries(resourceLabels).map(([kind, label]) => {
+    const rows = items.filter((item) => item.Kind === kind);
     const open = button('', 'ov-resource', () => navigate('state', rows[0]?.ID));
-    const banks = group === 'PCRs' ? new Set(rows.map((row) => row.PCR.Bank)).size : 0;
+    const banks = kind === 'pcr' ? new Set(rows.map((row) => row.PCR.Bank)).size : 0;
     const count = banks
       ? rows.length + ' in ' + banks + (banks === 1 ? ' bank' : ' banks')
       : rows.length;
-    open.append(text(group, 'ov-label'), text(count, 'ov-count'));
+    open.append(text(label, 'ov-label'), text(count, 'ov-count'));
     open.disabled = !rows.length;
     const entry = node('div', 'ov-group', open);
-    if (group === 'NV indices') {
+    if (kind === 'nv') {
       const eks = rows.filter((item) => item.ProvisionedEK);
       if (eks.length)
         entry.append(
@@ -112,7 +112,7 @@ function pcrDetail(detail, item, events, capture, navigate) {
   const banks = node('div', 'pcr-values');
   for (const row of peers) {
     const active = item.ID === row.ID;
-    const value = new Map(row.Facts).get('Value');
+    const value = row.PCR.Value;
     const select = button(row.PCR.Algorithm, 'bank-link', () => {
       if (active) return;
       const scroll = detail.scrollTop;
@@ -159,10 +159,39 @@ function deviceFacts(item) {
   return groups;
 }
 
+function policyComparison(item, capture, navigate) {
+  const panel = section('Policy digest comparison · ' + number(capture.Cursor));
+  if (item.ID === 'device') panel.append(facts([['PCR authorization policy', item.Policy.Digest]]));
+  if (!item.Policy.Sessions?.length) {
+    panel.append(text('No policy or trial sessions are loaded.', 'caption'));
+    return panel;
+  }
+  panel.append(
+    text(
+      'Matching digests alone do not grant access. A trial session cannot authorize a command.',
+      'caption',
+    ),
+  );
+  for (const result of item.Policy.Sessions) {
+    const session = capture.Items.find((row) => row.ID === result.ID);
+    const label = [
+      result.Equal ? 'Digest matches' : 'Different digest',
+      result.Trial ? 'Trial' : 'Policy',
+      session.Address,
+      session.Life,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    panel.append(button(label + ' →', 'jump', () => navigate('state', session.ID)));
+  }
+  return panel;
+}
+
 export function stateDetail(detail, item, capture, actions) {
   const { navigate } = actions;
   const events = capture.Events.filter((e) => e.Refs.includes(item.ID));
-  if (item.Attributes) return attributeDetail(detail, item, events, actions);
+  const comparison = item.Policy && policyComparison(item, capture, navigate);
+  if (item.Attributes) return attributeDetail(detail, item, events, actions, comparison);
   if (item.PCR) return pcrDetail(detail, item, events, capture, navigate);
   detail.replaceChildren(
     identity(item.Title, item.Status, [item.Address, item.Life].filter(Boolean).join(' · ')),
@@ -170,7 +199,17 @@ export function stateDetail(detail, item, capture, actions) {
     text('Current snapshot at ' + number(capture.Cursor), 'caption'),
   );
   if (item.ID === 'device') {
+    if (comparison) detail.append(comparison);
     detail.append(deviceFacts(item));
+    if (item.Algorithms?.length)
+      detail.append(
+        node(
+          'details',
+          'field-guide',
+          node('summary', '', 'Enabled algorithms (' + item.Algorithms.length + ')'),
+          facts(item.Algorithms),
+        ),
+      );
   } else {
     if (events.length) {
       const history = section('This lifetime', ...events.map((e) => eventJump(e, navigate)));

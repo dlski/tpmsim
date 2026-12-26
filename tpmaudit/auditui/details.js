@@ -24,7 +24,7 @@ function stateReferences(item) {
     );
   } else if (item.Attributes?.Type === 'TPMA_NV')
     refs.append(tcg(2, 205, '§13.2 · Index types'), tcg(2, 211, '§13.6 · NV public area'));
-  else if (item.Group === 'Sessions')
+  else if (item.Kind === 'session')
     refs.append(tcg(1, 114, '§16.5 · Sessions'), tcg(1, 219, '§27.5 · Saved contexts'));
   else if (item.ID === 'device') refs.append(tcg(1, 38, '§8.2 · Command processing'));
   return refs;

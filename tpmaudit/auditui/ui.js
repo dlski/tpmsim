@@ -1,4 +1,11 @@
 // Shared, text-only DOM helpers and labels. Capture values never become HTML.
+export const resourceLabels = {
+  object: 'Keys & objects',
+  session: 'Sessions',
+  nv: 'NV indices',
+  pcr: 'PCRs',
+};
+
 const number = (cursor) => '#' + String(cursor).padStart(3, '0');
 const node = (tag, cls, ...children) => {
   const el = document.createElement(tag);
@@ -15,10 +22,6 @@ const button = (label, cls, fn) => {
 const link = (label, path) => {
   const a = node('a', '', label);
   a.href = path;
-  if (path.startsWith('/commands')) {
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-  }
   return a;
 };
 const timeKnown = (e) => Number.isSafeInteger(e?.StartNS) && Number.isSafeInteger(e.DurationNS);

@@ -87,9 +87,9 @@ type Record struct {
 	// permanent, unknown or otherwise untracked handle.
 	HandleLifetimes []uint64
 
-	// Sessions are references to authorization sessions by handle and
-	// per-open-instance lifetime. Permanent handles and password sessions have
-	// Lifetime 0; a handle alone never identifies a reused session.
+	// Sessions lists distinct session references from command handles,
+	// authorization areas and saved contexts. A reference does not establish
+	// an authorization role. Use Lifetime to distinguish reused handles.
 	Sessions []SessionRef
 
 	// RequestLen and ResponseLen are the frame byte lengths.

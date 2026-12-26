@@ -1,59 +1,18 @@
-import { node, button, text, number, operation, tone, result, bankCode, timeKnown, gap } from './ui.js';
+import {
+  node,
+  button,
+  text,
+  number,
+  operation,
+  tone,
+  result,
+  bankCode,
+  timeKnown,
+  gap,
+  resourceLabels,
+} from './ui.js';
 import * as AuditTimeline from './timeline.js';
-
-export const idOf = (row) => row.Cursor ?? row.ID;
-
-export function matchesRow(row, v, state) {
-  if (v.refused && !row.Failed) return false;
-  if (!v.q.trim()) return true;
-  // Keep the index exact. A search for PCR 1 should not include PCR 10.
-  const query = state ? v.q.replace(/\bpcr\s*(\d+)\b/gi, 'pcr$1') : v.q;
-  const fields = state
-    ? [
-        row.Address,
-        row.Group,
-        row.Life,
-        row.Status,
-        row.Summary,
-        row.Title,
-        row.Attributes?.Type,
-        row.Attributes?.Mask,
-        ...(row.Attributes?.Flags || []).map((f) => f.Name),
-        row.PCR && 'PCR banks ' + bankCode(row.PCR),
-        row.PCR?.Algorithm.replaceAll('-', ''),
-      ]
-    : [
-        row.Name,
-        row.Code,
-        row.Result,
-        row.RC,
-        result(row),
-        ...row.Refs,
-        ...(row.Handles || []),
-        ...(row.Sessions || []),
-        ...(row.Effects || []),
-        ...(row.Faults || []),
-      ];
-  const hay = fields.join(' ').toLowerCase();
-  return query
-    .toLowerCase()
-    .trim()
-    .split(/\s+/)
-    .every((term) => {
-      if (state && /^pcr\d+$/.test(term)) return row.PCR?.Index === Number(term.slice(3));
-      if (row.PCR) term = term.replace(/^tpm_alg_/, '');
-      if (/^#\d+$/.test(term)) return row.Cursor === term.slice(1).replace(/^0+(?=\d)/, '');
-      if (/^l\d+$/.test(term)) return (row.Refs || [row.Life]).includes(term.toUpperCase());
-      const code = /^(?:(cc|rc):)?0x([a-f0-9]+)$/.exec(term);
-      if (code) {
-        const target = parseInt(code[2], 16);
-        if (code[1])
-          return [code[1] === 'cc' ? row.Code : row.RC].some((x) => x && Number(x) === target);
-        return (hay.match(/0x[0-9a-f]+/g) || []).some((x) => Number(x) === target);
-      }
-      return hay.includes(term.replace(/^tpm2_/, ''));
-    });
-}
+import { idOf } from './selection.js';
 
 function bankGrid(fragment, pcr) {
   const title = node('h4', 'bank-name', pcr.Algorithm, text(bankCode(pcr), 'mono'));
@@ -102,8 +61,12 @@ export function renderRows(rows, visible, { mode, id, events, livePage, navigate
     group = fragment;
   for (const row of visible) {
     if (state) {
-      if (prev?.Group !== row.Group) {
-        const heading = node('h3', 'group', row.PCR ? 'PCR banks' : row.Group);
+      if (prev?.Kind !== row.Kind) {
+        const heading = node(
+          'h3',
+          'group',
+          row.PCR ? 'PCR banks' : resourceLabels[row.Kind] || row.Title,
+        );
         if (row.PCR && visible.some((x) => x.PCR && recorded.has(x.ID))) {
           heading.append(text('Change in trace', 'bank-legend'));
         }

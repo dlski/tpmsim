@@ -1,6 +1,7 @@
 package tpmaudit
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -12,6 +13,10 @@ import (
 
 // auditEvent is the public, secret-free projection of one traced record.
 type auditEvent struct {
+	HandleRefs                                         []uint32          `json:",omitempty"`
+	PCRAuthFailure                                     bool              `json:",omitempty"`
+	PCRs                                               []int             `json:",omitempty"`
+	Values                                             [][2]string       `json:",omitempty"`
 	QuoteSigner                                        string            `json:",omitempty"`
 	Reference                                          *commandReference `json:",omitempty"`
 	Cursor, Name, Code, Result, RC, Clock, Seq, Reason string
@@ -22,12 +27,20 @@ type auditEvent struct {
 }
 
 type auditItem struct {
-	Attributes                                       *auditAttributes `json:",omitempty"`
-	PCR                                              *auditPCR        `json:",omitempty"`
-	ProvisionedEK                                    bool             `json:",omitempty"`
-	ID, Group, Title, Address, Life, Status, Summary string
-	Facts                                            [][2]string   `json:",omitempty"`
-	DeviceGroups                                     []deviceGroup `json:",omitempty"`
+	Handle                                          uint32            `json:",omitempty"`
+	Manufactured                                    bool              `json:",omitempty"`
+	External                                        bool              `json:",omitempty"`
+	Scheme                                          string            `json:",omitempty"`
+	Attributes                                      *auditAttributes  `json:",omitempty"`
+	PCR                                             *auditPCR         `json:",omitempty"`
+	Certificate                                     string            `json:",omitempty"`
+	Policy                                          *policyComparison `json:",omitempty"`
+	PCRGroup                                        []int             `json:",omitempty"`
+	ProvisionedEK                                   bool              `json:",omitempty"`
+	ID, Kind, Title, Address, Life, Status, Summary string
+	Facts                                           [][2]string   `json:",omitempty"`
+	Algorithms                                      [][2]string   `json:",omitempty"`
+	DeviceGroups                                    []deviceGroup `json:",omitempty"`
 }
 
 type deviceGroup struct {
@@ -37,9 +50,18 @@ type deviceGroup struct {
 
 // PCR identity is the hash bank and index. Labels are for display only.
 type auditPCR struct {
+	Value     string
 	Bank      uint16
 	Algorithm string
 	Index     int
+}
+
+func pcrHandleCommand(command uint32) bool {
+	switch command {
+	case 0x182, 0x13C, 0x185, 0x183, 0x13D: // Extend, Event, EventSequenceComplete, SetAuthValue, Reset
+		return true
+	}
+	return false
 }
 
 func projectEvent(r inspect.Record) auditEvent {
@@ -72,6 +94,7 @@ func projectEvent(r inspect.Record) auditEvent {
 		} else {
 			ev.Result = rcLabel(r.RC)
 			ev.Failed = true
+			ev.PCRAuthFailure = pcrAuthFailure(r.Command, r.RC)
 			ev.Reason = refusalReason(r.Command, r.RC, len(r.Effects) != 0)
 		}
 	}
@@ -80,32 +103,43 @@ func projectEvent(r inspect.Record) auditEvent {
 		ev.StartNS = &start
 		ev.DurationNS = &duration
 	}
-	for i, h := range r.Handles {
-		var life uint64
-		if i < len(r.HandleLifetimes) {
-			life = r.HandleLifetimes[i]
-		}
-		ev.Handles = append(ev.Handles, projHandleLabel(h, life))
-	}
-	for _, s := range r.Sessions {
-		ev.Sessions = append(ev.Sessions, projHandleLabel(s.Handle, s.Lifetime))
-	}
+	ev.projectReferences(r)
 	for _, e := range r.Effects {
-		ev.Effects = append(ev.Effects, projEffectText(e))
+		label := projEffectText(r.Command, e)
+		ev.Effects = append(ev.Effects, label)
+		if len(e.Name) > 0 {
+			ev.Values = append(ev.Values, [2]string{label + " · Name", formatHex(e.Name)})
+		}
+		if len(e.Digest) > 0 && (e.Kind == inspect.EffectPCR || e.Kind == inspect.EffectPolicyDigest) {
+			ev.Values = append(ev.Values, [2]string{label, formatHex(e.Digest)})
+		}
 	}
 	ev.Faults = append(ev.Faults, r.Faults...)
-	ev.Refs = projRefs(r)
 	return ev
 }
 
 // Sort PCRs explicitly so the viewer can accept interleaved or sparse banks.
 func projectItems(s inspect.Snapshot) []auditItem {
-	items := []auditItem{projDeviceItem(s)}
+	compare := func(item auditItem, digest []byte) auditItem {
+		item.Policy = comparePolicy(digest, s.Startup.Sessions)
+		return item
+	}
+	items := []auditItem{compare(projDeviceItem(s), s.Persistent.PCRPolicy)}
 	for _, o := range s.Persistent.Objects {
-		items = append(items, projObjectItem(o, true))
+		items = append(items, compare(projObjectItem(o, true), o.Public.AuthPolicy))
 	}
 	for _, o := range s.Startup.Objects {
-		items = append(items, projObjectItem(o, false))
+		items = append(items, compare(projObjectItem(o, false), o.Public.AuthPolicy))
+	}
+	for _, ek := range s.Persistent.EKs {
+		item := projEKItem(ek)
+		for _, n := range s.Persistent.NV {
+			if n.ProvisionedEK && n.Index == ek.NVIndex {
+				item.Certificate = projNVRef(n.Index)
+				break
+			}
+		}
+		items = append(items, compare(item, ek.Public.AuthPolicy))
 	}
 	for _, sess := range s.Startup.Sessions {
 		items = append(items, projSessionItem(sess, s.Startup.PCRUpdateCounter))
@@ -114,7 +148,7 @@ func projectItems(s inspect.Snapshot) []auditItem {
 		items = append(items, projSavedSessionItem(slot))
 	}
 	for _, nv := range s.Persistent.NV {
-		items = append(items, projNVItem(nv))
+		items = append(items, compare(projNVItem(nv), nv.AuthPolicy))
 	}
 	pcrs := slices.Clone(s.Startup.PCRs)
 	slices.SortFunc(pcrs, func(a, b inspect.PCR) int {
@@ -129,53 +163,62 @@ func projectItems(s inspect.Snapshot) []auditItem {
 	return items
 }
 
-// Only an observed lifetime can identify an object or session. NV references
-// follow addresses across definitions and PCRs require a recorded bank.
-func projRefs(r inspect.Record) []string {
-	refs := make([]string, 0, len(r.Handles)+len(r.Sessions)+len(r.Effects))
-	seen := make(map[string]bool)
-	add := func(id string) {
-		if id == "" || seen[id] {
-			return
+// A numeric handle can be reused. Search by address across the trace,
+// but link objects and sessions to current state only by lifetime.
+func (ev *auditEvent) projectReferences(r inspect.Record) {
+	ev.Refs = []string{}
+	addRef := func(id string) {
+		if id != "" && !slices.Contains(ev.Refs, id) {
+			ev.Refs = append(ev.Refs, id)
 		}
-		seen[id] = true
-		refs = append(refs, id)
+	}
+	addHandle := func(handle uint32) {
+		if !slices.Contains(ev.HandleRefs, handle) {
+			ev.HandleRefs = append(ev.HandleRefs, handle)
+		}
+		if projIsNVAddress(handle) {
+			addRef(projNVRef(handle))
+		}
 	}
 	for i, h := range r.Handles {
 		var life uint64
 		if i < len(r.HandleLifetimes) {
 			life = r.HandleLifetimes[i]
 		}
-		if life != 0 {
-			add(projLifeID(life))
-		}
-		if projIsNVAddress(h) {
-			add(projNVRef(h))
-		}
+		ev.Handles = append(ev.Handles, projHandleLabel(h, life))
+		addRef(projLifeID(life))
+		addHandle(h)
 	}
 	for _, s := range r.Sessions {
-		if s.Lifetime != 0 {
-			add(projLifeID(s.Lifetime))
+		ev.Sessions = append(ev.Sessions, projHandleLabel(s.Handle, s.Lifetime))
+		addRef(projLifeID(s.Lifetime))
+		if s.Handle != 0 {
+			addHandle(s.Handle)
 		}
+	}
+	// Handle 1 is a PCR for these commands. PCR_Read and Quote selections
+	// are parameters and cannot be inferred from their command names.
+	if pcrHandleCommand(r.Command) && len(r.Handles) > 0 && r.Handles[0]>>24 == 0 {
+		ev.PCRs = []int{int(r.Handles[0])}
 	}
 	for _, e := range r.Effects {
-		if e.Lifetime != 0 {
-			add(projLifeID(e.Lifetime))
+		addRef(projLifeID(e.Lifetime))
+		addRef(projLifeID(e.ParentLifetime))
+		// Zero is a valid PCR index, but an unset optional effect handle.
+		if e.Handle != 0 {
+			addHandle(e.Handle)
 		}
-		if e.ParentLifetime != 0 {
-			add(projLifeID(e.ParentLifetime))
-		}
-		if e.NVIndex != 0 && projIsNVAddress(e.NVIndex) {
-			add(projNVRef(e.NVIndex))
-		}
-		if e.Handle != 0 && projIsNVAddress(e.Handle) {
-			add(projNVRef(e.Handle))
+		if e.NVIndex != 0 {
+			addHandle(e.NVIndex)
 		}
 		if e.Kind == inspect.EffectPCR {
-			add(projPCRRef(e.Bank, e.PCRIndex))
+			addRef(projPCRRef(e.Bank, e.PCRIndex))
+			addHandle(uint32(e.PCRIndex))
+			if !slices.Contains(ev.PCRs, e.PCRIndex) {
+				ev.PCRs = append(ev.PCRs, e.PCRIndex)
+			}
 		}
 	}
-	return refs
 }
 
 func projHandleLabel(handle uint32, life uint64) string {
@@ -186,8 +229,8 @@ func projHandleLabel(handle uint32, life uint64) string {
 	return label
 }
 
-func projEffectText(e inspect.Effect) string {
-	label := effectLabel(e.Kind)
+func projEffectText(command uint32, e inspect.Effect) string {
+	label := effectLabel(command, e.Kind)
 	var parts []string
 	if e.Handle != 0 {
 		parts = append(parts, formatHandle(e.Handle))
@@ -239,6 +282,16 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 		{"PCR update counter", strconv.FormatUint(uint64(s.Startup.PCRUpdateCounter), 10)},
 		{"Lockout", yesNo(s.Persistent.Lockout.InLockout, "In lockout", "Not locked out")},
 	}}
+	lock := s.Persistent.Lockout
+	lockout := deviceGroup{Title: "Dictionary attack protection", Facts: [][2]string{
+		{"Failed attempts", fmt.Sprintf("%d of %d", lock.FailureCount, lock.MaxTries)},
+		{"Lockout authorization", yesNo(lock.RecoveryDisabled, "Disabled", "Available")},
+		{"Recovery interval", formatMS(lock.IntervalMS)},
+		{"Lockout recovery", formatMS(lock.RecoveryMS)},
+	}}
+	if lock.RecoveryDisabled {
+		lockout.Facts = append(lockout.Facts, [2]string{"Remaining", formatMS(lock.RecoveryRemainingMS)})
+	}
 	hierarchies := deviceGroup{Title: "Hierarchies", Facts: [][2]string{
 		{"Owner", yesNo(s.Startup.OwnerEnabled, "On", "Off")},
 		{"Endorsement", yesNo(s.Startup.EndorsementEnabled, "On", "Off")},
@@ -254,15 +307,20 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 	if p.PolicyExtensions {
 		profile.Facts = append(profile.Facts, [2]string{"PolicyCapability and PolicyParameters", "On"})
 	}
+	var group []int
 	if p.PCRAuthMask != 0 {
 		var indices []string
 		for i := range lim.PCRCount {
 			if p.PCRAuthMask&(1<<i) != 0 {
 				indices = append(indices, strconv.Itoa(i))
+				group = append(group, i)
 			}
 		}
 		profile.Facts = append(profile.Facts, [2]string{"PCR authorization group", strings.Join(indices, ", ")},
 			[2]string{"PCR policy", yesNo(len(s.Persistent.PCRPolicy) > 0, "Required", "Unset")})
+	}
+	if len(s.Persistent.PCRPolicy) > 0 {
+		profile.Facts = append(profile.Facts, [2]string{"PCR policy hash", algLabel(s.Persistent.PCRPolicyHash)})
 	}
 	if p.DigestCommands {
 		profile.Facts = append(profile.Facts, [2]string{"Digest commands", "On"})
@@ -279,6 +337,12 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 		{"Command size", fmt.Sprintf("%d bytes", lim.MaxCommandSize)},
 		{"PCRs per bank", strconv.Itoa(lim.PCRCount)},
 	}}
+	if lim.NVIndexMax > 0 {
+		limits.Facts = append(limits.Facts, [2]string{"NV index size", fmt.Sprintf("%d bytes", lim.NVIndexMax)})
+	}
+	if t := s.Observation.Trace; t.Enabled {
+		limits.Facts = append(limits.Facts, [2]string{"Trace retained", fmt.Sprintf("%d of %d", t.Retained, t.Capacity)})
+	}
 	if lim.MaxResponseSize > 0 {
 		limits.Facts = append(limits.Facts, [2]string{"Response size", fmt.Sprintf("%d bytes", lim.MaxResponseSize)})
 	}
@@ -297,6 +361,10 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 		[2]string{"Firmware", formatFirmware(vendor.FirmwareVersion)},
 	)
 
+	var algorithms [][2]string
+	for _, a := range s.Instance.Algorithms {
+		algorithms = append(algorithms, [2]string{fmt.Sprintf("%s · 0x%04X", algLabel(a.Alg), a.Alg), strings.Join(algAttrNames(a.Attributes), ", ")})
+	}
 	summary := strings.TrimSpace(vendor.Manufacturer + " " + vendor.Model)
 	if summary == "" {
 		summary = "TPM device"
@@ -304,11 +372,44 @@ func projDeviceItem(s inspect.Snapshot) auditItem {
 	summary += " · clock " + formatClock(s.Persistent.ClockMS)
 	return auditItem{
 		ID:           "device",
-		Group:        "Device",
+		Kind:         "device",
 		Title:        "Device",
 		Status:       status,
 		Summary:      summary,
-		DeviceGroups: []deviceGroup{runtime, hierarchies, profile, limits, identity},
+		PCRGroup:     group,
+		Algorithms:   algorithms,
+		DeviceGroups: []deviceGroup{runtime, hierarchies, profile, limits, identity, lockout},
+	}
+}
+
+func publicFacts(p inspect.Public) [][2]string {
+	var facts [][2]string
+	add := func(label, value string) { facts = append(facts, [2]string{label, value}) }
+	add("Type", objectTypeLabel(p.Type))
+	if p.PublicKeyBytes > 0 {
+		add("Public key", fmt.Sprintf("%d bytes", p.PublicKeyBytes))
+	}
+	add("Name algorithm", algLabel(p.NameAlg))
+	add("Scheme", cmp.Or(schemeLabel(p), "None"))
+	if p.Symmetric != 0 {
+		add("Symmetric", algLabel(p.Symmetric))
+	}
+	return facts
+}
+
+func projEKItem(ek inspect.EK) auditItem {
+	facts := publicFacts(ek.Public)
+	facts = append(facts, [2]string{"Name", formatHexOr(ek.Name, "—")}, [2]string{"Auth policy", formatHexOr(ek.Public.AuthPolicy, "None")})
+	return auditItem{
+		ID:           fmt.Sprintf("EK%d", ek.Alg),
+		Kind:         "object",
+		Title:        "EK · " + ekAlgLabel(ek.Alg),
+		Status:       "Manufactured",
+		Manufactured: true,
+		Scheme:       schemeLabel(ek.Public),
+		Summary:      "Endorsement key",
+		Facts:        facts,
+		Attributes:   objectAttributes(ek.Public.Attributes, ek.Public.Type),
 	}
 }
 
@@ -334,6 +435,7 @@ func projObjectItem(o inspect.Object, persistent bool) auditItem {
 	}
 
 	var summaryParts []string
+	var scheme string
 	if sequence {
 		if o.SequenceAlg == 0x0010 {
 			summaryParts = append(summaryParts, "Event sequence across active PCR banks")
@@ -342,7 +444,8 @@ func projObjectItem(o inspect.Object, persistent bool) auditItem {
 		}
 	} else {
 		summaryParts = append(summaryParts, objectTypeLabel(o.Public.Type)+" object")
-		if scheme := schemeLabel(o.Public.Scheme, o.Public.SchemeHash); scheme != "" && scheme != "None" {
+		scheme = schemeLabel(o.Public)
+		if scheme != "" {
 			summaryParts = append(summaryParts, scheme)
 		}
 		if o.External {
@@ -362,16 +465,8 @@ func projObjectItem(o inspect.Object, persistent bool) auditItem {
 			add("Sequence algorithm", algLabel(o.SequenceAlg))
 		}
 	} else {
-		add("Type", objectTypeLabel(o.Public.Type))
-		if o.Public.PublicKeyBytes > 0 {
-			add("Public key", fmt.Sprintf("%d bytes", o.Public.PublicKeyBytes))
-		}
-		add("Name algorithm", algLabel(o.Public.NameAlg))
-		add("Scheme", schemeLabel(o.Public.Scheme, o.Public.SchemeHash))
 		attributes = objectAttributes(o.Public.Attributes, o.Public.Type)
-		if o.Public.Symmetric != 0 {
-			add("Symmetric", algLabel(o.Public.Symmetric))
-		}
+		facts = append(facts, publicFacts(o.Public)...)
 	}
 	add("Name", formatHexOr(o.Name, "—"))
 	if len(o.QualifiedName) > 0 {
@@ -396,10 +491,13 @@ func projObjectItem(o inspect.Object, persistent bool) auditItem {
 
 	return auditItem{
 		ID:         id,
-		Group:      "Keys & objects",
+		Kind:       "object",
 		Attributes: attributes,
 		Title:      title,
 		Address:    formatHandle(o.Handle),
+		Handle:     o.Handle,
+		External:   o.External,
+		Scheme:     scheme,
 		Life:       life,
 		Status:     status,
 		Summary:    strings.Join(summaryParts, " · "),
@@ -407,17 +505,57 @@ func projObjectItem(o inspect.Object, persistent bool) auditItem {
 	}
 }
 
+type policyComparison struct {
+	Digest   string
+	Sessions []policyResult
+}
+type policyResult struct {
+	ID    string
+	Equal bool
+	Trial bool
+}
+
+// Equal digests do not establish authorization. Trial sessions can only
+// calculate a policy, and a live session may carry additional restrictions.
+func comparePolicy(digest []byte, sessions []inspect.Session) *policyComparison {
+	if len(digest) == 0 {
+		return nil
+	}
+	p := &policyComparison{Digest: formatHex(digest)}
+	for _, s := range sessions {
+		if s.Type != inspect.SessionPolicy && s.Type != inspect.SessionTrial {
+			continue
+		}
+		p.Sessions = append(p.Sessions, policyResult{ID: sessionID(s), Equal: bytes.Equal(digest, s.PolicyDigest), Trial: s.Type == inspect.SessionTrial})
+	}
+	return p
+}
+
+func sessionID(s inspect.Session) string {
+	if life := projLifeID(s.Lifetime); life != "" {
+		return life
+	}
+	return "session-" + formatHandle(s.Handle)
+}
+
 func projSessionItem(s inspect.Session, generation uint32) auditItem {
 	life := projLifeID(s.Lifetime)
-	id := life
-	if id == "" {
-		id = "session-" + formatHandle(s.Handle)
-	}
+	id := sessionID(s)
 	facts := [][2]string{{"Type", sessionTypeLabel(s.Type)}, {"Hash", algLabel(s.Hash)}, {"Policy digest", formatHexOr(s.PolicyDigest, "None")}}
 	if s.PCRCounter != 0 {
 		facts = append(facts, [2]string{"Session PCR generation", fmt.Sprint(s.PCRCounter)}, [2]string{"Device PCR generation", fmt.Sprint(generation)})
 	}
-	return auditItem{ID: id, Group: "Sessions", Title: sessionTypeLabel(s.Type) + " session", Address: formatHandle(s.Handle), Life: life, Status: "Loaded", Summary: sessionSummary(s, generation), Facts: facts}
+	return auditItem{
+		ID:      id,
+		Kind:    "session",
+		Title:   sessionTypeLabel(s.Type) + " session",
+		Address: formatHandle(s.Handle),
+		Handle:  s.Handle,
+		Life:    life,
+		Status:  "Loaded",
+		Summary: sessionSummary(s, generation),
+		Facts:   facts,
+	}
 }
 
 func projSavedSessionItem(slot inspect.SavedSession) auditItem {
@@ -442,9 +580,10 @@ func projSavedSessionItem(slot inspect.SavedSession) auditItem {
 	}
 	return auditItem{
 		ID:      id,
-		Group:   "Sessions",
+		Kind:    "session",
 		Title:   "Saved session",
 		Address: formatHandle(slot.Handle),
+		Handle:  slot.Handle,
 		Life:    life,
 		Status:  "Saved",
 		Summary: summary,
@@ -454,20 +593,13 @@ func projSavedSessionItem(slot inspect.SavedSession) auditItem {
 
 func projPCRItem(p inspect.PCR) auditItem {
 	bankLabel := algLabel(p.Bank)
-	facts := [][2]string{
-		{"Bank", fmt.Sprintf("%s (0x%04X)", bankLabel, p.Bank)},
-		{"Index", strconv.Itoa(p.Index)},
-		{"Value", formatHexOr(p.Value, "—")},
-		{"Length", fmt.Sprintf("%d bytes", len(p.Value))},
-	}
 	return auditItem{
 		ID:      projPCRRef(p.Bank, p.Index),
-		PCR:     &auditPCR{Bank: p.Bank, Algorithm: bankLabel, Index: p.Index},
-		Group:   "PCRs",
+		PCR:     &auditPCR{Bank: p.Bank, Algorithm: bankLabel, Index: p.Index, Value: formatHexOr(p.Value, "—")},
+		Kind:    "pcr",
 		Title:   fmt.Sprintf("%s PCR %d", bankLabel, p.Index),
 		Status:  "Present",
 		Summary: fmt.Sprintf("%s · %d bytes", bankLabel, len(p.Value)),
-		Facts:   facts,
 	}
 }
 
@@ -520,11 +652,12 @@ func projNVItem(n inspect.NV) auditItem {
 	}
 	return auditItem{
 		ID:            projNVRef(n.Index),
-		Group:         "NV indices",
+		Kind:          "nv",
 		Attributes:    nvAttributes(n.Attributes),
 		ProvisionedEK: n.ProvisionedEK,
 		Title:         label,
 		Address:       formatIndex(n.Index),
+		Handle:        n.Index,
 		Status:        written,
 		Summary:       fmt.Sprintf("%s · %d bytes", nvTypeName(n.Kind), n.Size),
 		Facts:         facts,

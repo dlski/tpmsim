@@ -602,6 +602,23 @@ footer {
   border-top: 1px solid var(--edge);
 }
 
+#footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-block: 5px;
+  font-variant-numeric: tabular-nums;
+}
+#footer button {
+  color: var(--blue);
+  font-weight: 650;
+  min-height: 26px;
+}
+#footer button:hover {
+  text-decoration: underline;
+}
+
 /* Shared detail panel, tabs & sections */
 #detail {
   scrollbar-gutter: stable;
@@ -720,7 +737,7 @@ footer {
   body {
     height: auto;
   }
-  footer span + span {
+  #shortcuts {
     display: none;
   }
   .workspace {

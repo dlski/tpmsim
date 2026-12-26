@@ -3,6 +3,7 @@ package tpmaudit
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/dlski/tpmsim/tpmsim/inspect"
 )
@@ -18,29 +19,6 @@ func formatHandleOr(h uint32, empty string) string {
 
 func formatIndex(h uint32) string { return fmt.Sprintf("0x%08X", h) }
 
-func formatRC(rc uint32) string { return fmt.Sprintf("0x%03X", rc) }
-
-func formatLifetime(n uint64) string {
-	if n == 0 {
-		return "—"
-	}
-	return "#" + strconv.FormatUint(n, 10)
-}
-
-func formatLifetimeOrEmpty(n uint64) string {
-	if n == 0 {
-		return ""
-	}
-	return formatLifetime(n)
-}
-
-func lifetimeNote(n uint64) string {
-	if n == 0 {
-		return "No per-instance lifetime (permanent handle, password session, or not recorded)."
-	}
-	return "Observation lifetime assigned on installation for this open instance."
-}
-
 func formatHex(b []byte) string {
 	if len(b) == 0 {
 		return ""
@@ -51,16 +29,6 @@ func formatHex(b []byte) string {
 func formatHexOr(b []byte, empty string) string {
 	if len(b) == 0 {
 		return empty
-	}
-	return fmt.Sprintf("%x", b)
-}
-
-func shortHexBytes(b []byte) string {
-	if len(b) == 0 {
-		return ""
-	}
-	if len(b) > 8 {
-		return fmt.Sprintf("%x…", b[:8])
 	}
 	return fmt.Sprintf("%x", b)
 }
@@ -170,13 +138,6 @@ func sessionTypeLabel(t uint16) string {
 	}
 }
 
-func clip(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
-}
-
 var algNames = map[uint16]string{
 	0x0001: "RSA",
 	0x0004: "SHA-1",
@@ -250,9 +211,10 @@ func objectTypeLabel(t uint16) string {
 	}
 }
 
-func schemeLabel(scheme, hash uint16) string {
+func schemeLabel(p inspect.Public) string {
+	scheme, hash := p.Scheme, p.SchemeHash
 	if scheme == 0 || scheme == 0x0010 {
-		return "None"
+		return ""
 	}
 	out := algLabel(scheme)
 	if hash != 0 && hash != 0x0010 {
@@ -363,4 +325,147 @@ var rcNames = map[uint32]string{
 	0x922: "TPM_RC_RETRY",
 	0x923: "TPM_RC_NV_UNAVAILABLE",
 	0x924: "TPM_RC_NOT_USED",
+}
+
+func recordOperation(rec inspect.Record) string {
+	if rec.Kind == inspect.RecordLifecycle {
+		switch rec.Lifecycle {
+		case inspect.LifecycleReset:
+			return "Host reset"
+		case inspect.LifecycleRestart:
+			return "Host restart"
+		case inspect.LifecycleClose:
+			return "Host close"
+		default:
+			if rec.Lifecycle != "" {
+				return rec.Lifecycle
+			}
+			return "Lifecycle event"
+		}
+	}
+	if rec.CommandName != "" {
+		if strings.HasPrefix(rec.CommandName, "TPM_CC_0x") {
+			if name := commandNames[rec.Command]; name != "" {
+				return name
+			}
+		}
+		return rec.CommandName
+	}
+	if name := commandNames[rec.Command]; name != "" {
+		return name
+	}
+	if rec.Command != 0 {
+		return fmt.Sprintf("TPM_CC_0x%08X", rec.Command)
+	}
+	return "Command"
+}
+
+func effectLabel(command uint32, kind string) string {
+	switch kind {
+	case inspect.EffectAllocated:
+		return "Allocated"
+	case inspect.EffectCreated:
+		return "Created (not loaded)"
+	case inspect.EffectFlushed:
+		return "Flushed"
+	case inspect.EffectConsumed:
+		return "Policy consumed"
+	case inspect.EffectContinued:
+		return "Session continued (nonce rotated)"
+	case inspect.EffectPolicyDigest:
+		return "Policy digest updated"
+	case inspect.EffectPCR:
+		switch command {
+		case 0x13D: // PCR_Reset
+			return "PCR reset"
+		case 0x182, 0x13C, 0x185: // PCR_Extend, PCR_Event, EventSequenceComplete
+			return "PCR extended"
+		default:
+			return "PCR updated"
+		}
+	case inspect.EffectNVDefined:
+		return "NV defined"
+	case inspect.EffectNVUndefined:
+		return "NV undefined"
+	case inspect.EffectNVWritten:
+		return "NV written"
+	case inspect.EffectContextSaved:
+		return "Context saved"
+	case inspect.EffectContextRestored:
+		return "Session restored"
+	case inspect.EffectContextReleased:
+		return "Saved slot released"
+	case inspect.EffectNVReadLocked:
+		return "NV read locked"
+	case inspect.EffectNVWriteLocked:
+		return "NV write locked"
+	case inspect.EffectShutdownClear:
+		return "Shutdown (clear)"
+	case inspect.EffectShutdownState:
+		return "Shutdown (state)"
+	case "":
+		return "Effect"
+	default:
+		return kind
+	}
+}
+
+func sessionSummary(s inspect.Session, generation uint32) string {
+	fields := []string{algLabel(s.Hash)}
+	if s.CommandCode != 0 {
+		fields = append(fields, recordOperation(inspect.Record{Command: s.CommandCode}))
+	}
+	if s.PCRCounter != 0 {
+		label := fmt.Sprintf("PCR generation %d", s.PCRCounter)
+		if s.PCRCounter != generation {
+			label += " (changed)"
+		}
+		fields = append(fields, label)
+	}
+	if s.Bound {
+		fields = append(fields, "bound")
+	}
+	if s.SymmetricBits != 0 {
+		fields = append(fields, fmt.Sprintf("AES-%d CFB", s.SymmetricBits))
+	}
+	if s.HasCPHash {
+		fields = append(fields, "cpHash set")
+	}
+	if s.HasDeadline {
+		fields = append(fields, "deadline set")
+	}
+	fields = append(fields, policyRestrictions(s)...)
+	return strings.Join(fields, " · ")
+}
+
+func policyRestrictions(s inspect.Session) []string {
+	var fields []string
+	if s.Auditing {
+		fields = append(fields, yesNo(s.ExclusiveAudit, "Exclusive TPM audit", "TPM audit"))
+	}
+	if s.RequiresPassword {
+		fields = append(fields, "PolicyPassword")
+	}
+	if s.RequiresAuthValue {
+		fields = append(fields, "PolicyAuthValue")
+	}
+	if s.HasNameHash {
+		fields = append(fields, "nameHash set")
+	}
+	if s.HasParameterHash {
+		fields = append(fields, "Command and parameters fixed (pHash)")
+	}
+	if s.HasTemplateHash {
+		fields = append(fields, "templateHash set")
+	}
+	if s.Locality != 0 {
+		fields = append(fields, fmt.Sprintf("Locality 0x%02x", s.Locality))
+	}
+	if s.RequiresPhysicalPresence {
+		fields = append(fields, "Physical presence required")
+	}
+	if s.ChecksNVWritten {
+		fields = append(fields, yesNo(s.NVWritten, "NV must be written", "NV must be unwritten"))
+	}
+	return fields
 }

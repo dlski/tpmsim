@@ -96,22 +96,18 @@ func TestRefusalReasonGuidanceAndEffects(t *testing.T) {
 	}
 }
 
-func TestRefusalProjectionAndViewers(t *testing.T) {
+func TestRefusalProjection(t *testing.T) {
 	r := inspect.Record{Cursor: 9, Command: 0x137, CommandName: "TPM2_NV_Write", RC: 0x148, Effects: []inspect.Effect{{Kind: inspect.EffectNVWriteLocked, NVIndex: 0x01500001}}}
 	ev := projectEvent(r)
 	if ev.Result != "TPM_RC_NV_LOCKED" || ev.RC != "0x00000148" || !ev.Failed || !strings.Contains(ev.Reason, "locked") || !strings.Contains(ev.Reason, "recorded state changes") {
 		t.Fatalf("projected event %+v", ev)
 	}
-	sv := describeEvent(inspect.Record{Cursor: 10, RC: 0x08E | 0x800 | 0x100, Effects: []inspect.Effect{{Kind: inspect.EffectPolicyDigest}}}, "open")
-	if sv.Result != "TPM_RC_AUTH_FAIL · session 1" || !strings.Contains(sv.Reason, "session 1") || !strings.Contains(sv.Reason, "recorded state changes") {
-		t.Fatalf("supervisor event %+v", sv)
+	ev = projectEvent(inspect.Record{Cursor: 10, RC: 0x08E | 0x800 | 0x100, Effects: []inspect.Effect{{Kind: inspect.EffectPolicyDigest}}})
+	if ev.Result != "TPM_RC_AUTH_FAIL · session 1" || !strings.Contains(ev.Reason, "session 1") || !strings.Contains(ev.Reason, "recorded state changes") {
+		t.Fatalf("authorization refusal %+v", ev)
 	}
-	row := buildCommandRow(inspect.Record{Cursor: 11, RC: 0x1C4})
-	if row.RCLabel != "TPM_RC_VALUE · parameter 1" || row.RC != "0x1C4" {
-		t.Fatalf("command row label %q raw %q", row.RCLabel, row.RC)
-	}
-	detail := buildDetail(inspect.Record{Cursor: 11, RC: 0x1C4})
-	if detail.Record.RCLabel != "TPM_RC_VALUE · parameter 1" || detail.Record.RC != "0x1C4" {
-		t.Fatalf("detail label %q raw %q", detail.Record.RCLabel, detail.Record.RC)
+	ev = projectEvent(inspect.Record{Cursor: 11, RC: 0x1C4})
+	if ev.Result != "TPM_RC_VALUE · parameter 1" || ev.RC != "0x000001C4" {
+		t.Fatalf("parameter refusal %+v", ev)
 	}
 }

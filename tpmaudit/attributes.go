@@ -2,8 +2,6 @@ package tpmaudit
 
 import "fmt"
 
-// attributeBit ties the displayed bit name to its interpretation. The compact
-// server-rendered pages and the interactive inspector use the same positions.
 type attributeBit struct {
 	Bit        uint
 	Name, Help string
@@ -76,16 +74,6 @@ func (a *auditAttributes) add(mask uint32, f bitDefinition) {
 		a.Off = append(a.Off, attributeBit{f.Bit, f.Name, f.Off})
 	}
 }
-
-func flagNames(flags []attributeBit) []string {
-	var names []string
-	for _, f := range flags {
-		names = append(names, f.Name)
-	}
-	return names
-}
-
-func nvAttrNames(mask uint32) []string { return flagNames(nvAttributes(mask).Flags) }
 
 // These are interpretations of set bits, never a guess at a key's identity.
 func objectAttributes(mask uint32, typ uint16) *auditAttributes {

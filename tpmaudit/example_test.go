@@ -18,7 +18,7 @@ func ExampleHandler() {
 	defer device.Close()
 
 	viewer := tpmaudit.Handler(device)
-	request := httptest.NewRequest(http.MethodGet, "/supervisor", nil)
+	request := httptest.NewRequest(http.MethodGet, "/audit", nil)
 	response := httptest.NewRecorder()
 	viewer.ServeHTTP(response, request)
 	fmt.Println(response.Code)

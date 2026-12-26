@@ -98,6 +98,28 @@ func TestAuditEvidence(t *testing.T) {
 	}
 }
 
+func TestHandleSearchEvidence(t *testing.T) {
+	r := inspect.Record{
+		Handles:  []uint32{0x40000001, 0x03000000},
+		Sessions: []inspect.SessionRef{{Handle: 0x03000000}, {Handle: 0x02000000}},
+		Effects: []inspect.Effect{
+			{Kind: inspect.EffectAllocated, Handle: 0x80000000, Lifetime: 9},
+			{Kind: inspect.EffectNVDefined, NVIndex: 0x01500001},
+		},
+	}
+	event := projectEvent(r)
+	want := []uint32{0x40000001, 0x03000000, 0x02000000, 0x80000000, 0x01500001}
+	if !slices.Equal(event.HandleRefs, want) || !slices.Equal(event.Refs, []string{"L9", "N0x01500001"}) {
+		t.Fatalf("numeric handles %x, state links %v", event.HandleRefs, event.Refs)
+	}
+	flushed := projectEvent(inspect.Record{Effects: []inspect.Effect{
+		{Kind: inspect.EffectFlushed, Handle: 0x80000000, Lifetime: 9},
+	}})
+	if !slices.Equal(flushed.HandleRefs, []uint32{0x80000000}) || len(flushed.Handles) != 0 {
+		t.Fatal("flush effect must be searchable without inventing a request handle")
+	}
+}
+
 func TestAuditTraceContinuity(t *testing.T) {
 	s := populatedSnapshot()
 	s.Observation.Stream = "boot"
@@ -136,6 +158,37 @@ func TestAuditTraceContinuity(t *testing.T) {
 	readView(t, Handler(nil), 503)
 }
 
+func TestStateResourceIdentities(t *testing.T) {
+	s := populatedSnapshot()
+	s.Startup.Objects[0].External = true
+	s.Startup.SavedSessions = []inspect.SavedSession{{Handle: 0x03000003, Lifetime: 11}}
+	items := make(map[string]auditItem)
+	for _, item := range projectItems(s) {
+		items[item.ID] = item
+	}
+	for id, kind := range map[string]string{
+		"device": "device", "L3": "object", "EK1": "object", "L2": "session",
+		"L11": "session", "N0x01C0000A": "nv", "P11-0": "pcr",
+	} {
+		if items[id].Kind != kind {
+			t.Errorf("%s kind = %q, want %q", id, items[id].Kind, kind)
+		}
+	}
+	key := items["L3"]
+	if key.Handle != 0x80000000 || !key.External || key.Manufactured || key.Scheme != "ECDSA / SHA-256" {
+		t.Errorf("unexpected key identity: %+v", key)
+	}
+	if items["L2"].Handle != 0x03000000 || items["L11"].Handle != 0x03000003 || items["N0x01C0000A"].Handle != 0x01C0000A {
+		t.Error("missing session or NV address")
+	}
+	if !items["EK1"].Manufactured || items["EK1"].Handle != 0 {
+		t.Error("manufactured EK treated as a loaded key")
+	}
+	if pcr := items["P11-0"].PCR; pcr == nil || !strings.EqualFold(pcr.Value, strings.Repeat("AB", 32)) {
+		t.Errorf("wrong PCR value: %+v", pcr)
+	}
+}
+
 func TestAuditPCRBankIdentity(t *testing.T) {
 	s := emptySnapshot()
 	s.Startup.PCRs = []inspect.PCR{
@@ -165,6 +218,14 @@ func TestAuditPCRBankIdentity(t *testing.T) {
 	if !slices.Equal(event.Refs, []string{ids[0]}) {
 		t.Fatalf("PCR 7 joined across banks: %v", event.Refs)
 	}
+}
+
+func flagNames(flags []attributeBit) []string {
+	var names []string
+	for _, f := range flags {
+		names = append(names, f.Name)
+	}
+	return names
 }
 
 func TestAttributeInterpretation(t *testing.T) {
@@ -357,7 +418,7 @@ func TestEKCertificateLabelsFollowProvisionedStatus(t *testing.T) {
 }
 
 func TestEKCertificateReplacementSeparatesIdentities(t *testing.T) {
-	const rsa, ecc = 0x01C00002, 0x01C0000A
+	const ecc = 0x01C0000A
 	findNVItem := func(c auditCapture, index uint32) *auditItem {
 		t.Helper()
 		for i := range c.Items {
@@ -368,29 +429,36 @@ func TestEKCertificateReplacementSeparatesIdentities(t *testing.T) {
 		t.Fatalf("NV item %#x missing", index)
 		return nil
 	}
-	page := func(h http.Handler, path string) string {
+	checkEK := func(t *testing.T, c auditCapture, wantSlot bool) {
 		t.Helper()
-		rr := serve(t, h, "GET", path)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("GET %s: status %d", path, rr.Code)
+		keys := 0
+		for _, item := range c.Items {
+			if item.Status != "Manufactured" {
+				continue
+			}
+			keys++
+			want := ""
+			if item.ID == "EK1" && wantSlot {
+				want = projNVRef(ecc)
+			}
+			if item.Certificate != want {
+				t.Errorf("%s certificate = %s want %s", item.Title, item.Certificate, want)
+			}
 		}
-		return rr.Body.String()
+		if keys != 2 {
+			t.Errorf("got %d manufactured keys", keys)
+		}
 	}
 
 	t.Run("provisioned control", func(t *testing.T) {
 		src := &staticSource{snap: populatedSnapshot(), records: populatedRecords()}
 		h := Handler(src)
-		item := findNVItem(readView(t, h, 200), ecc)
+		c := readView(t, h, 200)
+		item := findNVItem(c, ecc)
 		if !item.ProvisionedEK || item.Title != "EK certificate · ECC P-256 (L-2)" {
 			t.Fatalf("provisioned EK certificate item = %+v", item)
 		}
-		for _, path := range []string{"/registers", "/sessions", "/supervisor"} {
-			requireContains(t, path, page(h, path), "EK certificate · ECC P-256 (L-2)")
-		}
-		keys := page(h, "/keys")
-		requireContains(t, "keys provisioned link", keys, `href="/registers#nv-01c0000a"`)
-		// The manufactured RSA EK has no matching NV entry in this snapshot.
-		requireNotContains(t, "keys absent link", keys, `href="/registers#nv-01c00002"`)
+		checkEK(t, c, true)
 	})
 
 	t.Run("one byte owner replacement", func(t *testing.T) {
@@ -401,16 +469,12 @@ func TestEKCertificateReplacementSeparatesIdentities(t *testing.T) {
 		}
 		src := &staticSource{snap: snap, records: populatedRecords()}
 		h := Handler(src)
-		item := findNVItem(readView(t, h, 200), ecc)
+		c := readView(t, h, 200)
+		item := findNVItem(c, ecc)
 		if item.ProvisionedEK || item.Title != "NV index" {
 			t.Fatalf("replacement item = %+v", item)
 		}
-		for _, path := range []string{"/registers", "/sessions", "/supervisor"} {
-			requireNotContains(t, path, page(h, path), "EK certificate")
-		}
-		keys := page(h, "/keys")
-		requireContains(t, "keys EK identity", keys, "ECC P-256 (L-2)", "RSA-2048 (L-1)")
-		requireNotContains(t, "keys replaced link", keys, `href="/registers#nv-01c0000a"`, `href="/registers#nv-01c00002"`)
+		checkEK(t, c, false)
 	})
 }
 

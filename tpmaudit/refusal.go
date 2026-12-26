@@ -120,10 +120,16 @@ var refusalHints = map[string]string{
 	"TPM_RC_SEQUENCE":         "Check the sequence type and whether it has already completed.",
 }
 
+func pcrAuthFailure(command, rc uint32) bool {
+	return rc == 0x124 && pcrHandleCommand(command)
+}
+
 func refusalReason(command, rc uint32, changed bool) string {
 	d := decodeRC(rc)
 	reason := refusalHints[d.name]
 	switch {
+	case pcrAuthFailure(command, rc):
+		reason = "Check the PCR authorization group. When a group policy is set, use a policy session for the PCR."
 	case command == 0x17D && rc == 0x1D5:
 		reason = "Parameter 1 (data). Check the encoded length against TPM_PT_INPUT_BUFFER. Use a hash sequence for longer input."
 	case command == 0x17D && rc == 0x3C4:

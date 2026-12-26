@@ -139,21 +139,18 @@ function attributeMatrix(item, state, remember) {
 }
 
 function keyIdentity(item, events) {
-  const fields = new Map(item.Facts);
-  const external = fields.get('External') === 'Yes';
-  const scheme = fields.get('Scheme');
-  const label = [item.Address, item.Life, scheme && !['NULL', 'None'].includes(scheme) ? scheme : '']
-    .filter(Boolean)
-    .join(' · ');
+  const label = [item.Address, item.Life, item.Scheme].filter(Boolean).join(' · ');
   const info = identity(item.Title, item.Status, label);
   // Only say a key was used when the trace identifies that lifetime in
   // the command's signing slot. A set sign bit alone cannot show usage.
   const quote = events.findLast((e) => item.Life && e.QuoteSigner === item.Life);
-  const context = external
-    ? 'Only the public part is loaded. These flags describe the key.'
-    : quote
-      ? 'This key signed the quote at ' + number(quote.Cursor) + '.'
-      : item.Attributes.Notes?.[0]?.Text || 'These settings describe how the TPM can use this object.';
+  const context = item.Manufactured
+    ? 'This is the manufactured public area. A loaded instance has its own handle and activity.'
+    : item.External
+      ? 'Only the public part is loaded. These flags describe the key.'
+      : quote
+        ? 'This key signed the quote at ' + number(quote.Cursor) + '.'
+        : item.Attributes.Notes?.[0]?.Text || 'These settings describe how the TPM can use this object.';
   return [info, context];
 }
 
@@ -181,7 +178,7 @@ function nvIdentity(item) {
   ];
 }
 
-export function attributeDetail(detail, item, events, { state, navigate, remember }) {
+export function attributeDetail(detail, item, events, { state, navigate, remember }, comparison) {
   const nv = item.Attributes.Type === 'TPMA_NV';
   const [info, context] = nv ? nvIdentity(item) : keyIdentity(item, events);
   const tabs = node('div', 'tabs key-tabs');
@@ -189,8 +186,25 @@ export function attributeDetail(detail, item, events, { state, navigate, remembe
   /** @type {Array<[string, string, () => HTMLElement]>} */
   const sections = [
     ['attributes', 'Attributes', () => attributeMatrix(item, state, remember)],
-    ['public', 'Public details', () => node('div', '', publicDetails(item), stateReferences(item))],
     [
+      'public',
+      'Public details',
+      () => {
+        const panel = node('div', '', publicDetails(item));
+        if (item.Certificate)
+          panel.append(
+            button('Open provisioned EK certificate slot →', 'jump', () =>
+              navigate('state', item.Certificate),
+            ),
+          );
+        if (comparison) panel.append(comparison);
+        panel.append(stateReferences(item));
+        return panel;
+      },
+    ],
+  ];
+  if (!item.Manufactured)
+    sections.push([
       'activity',
       'Activity (' + events.length + ')',
       () => {
@@ -207,8 +221,7 @@ export function attributeDetail(detail, item, events, { state, navigate, remembe
         for (const e of events) content.append(eventJump(e, navigate));
         return content;
       },
-    ],
-  ];
+    ]);
   function select(key) {
     state.inspectorTab = key;
     for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.key === key));
@@ -223,5 +236,5 @@ export function attributeDetail(detail, item, events, { state, navigate, remembe
     tabs.append(tab);
   }
   detail.replaceChildren(info, node('p', 'key-context', context), tabs, body);
-  select(state.inspectorTab || 'attributes');
+  select(sections.some(([id]) => id === state.inspectorTab) ? state.inspectorTab : 'attributes');
 }
