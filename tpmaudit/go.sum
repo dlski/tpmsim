@@ -1,3 +1,5 @@
+github.com/dlski/tpmsim/tpmsim v0.1.0 h1:Dnu19eax3lUi8gSPRWq5gTQV1+t/dn8Hepng8e04uFk=
+github.com/dlski/tpmsim/tpmsim v0.1.0/go.mod h1:GMCKC8cJz3mHY1DJW/kR2WwcYtWuUpdEjWOGrXuxPlQ=
 github.com/google/go-tpm v0.9.8 h1:slArAR9Ft+1ybZu0lBwpSmpwhRXaa85hWtMinMyRAWo=
 github.com/google/go-tpm v0.9.8/go.mod h1:h9jEsEECg7gtLis0upRBQU+GhYVH6jMjrFxI8u6bVUY=
 github.com/google/go-tpm-tools v0.3.13-0.20230620182252-4639ecce2aba h1:qJEJcuLzH5KDR0gKc0zcktin6KSAwL7+jWKBYceddTc=

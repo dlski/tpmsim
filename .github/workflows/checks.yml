@@ -13,6 +13,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      GOPRIVATE: github.com/dlski/tpmsim
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,6 +24,13 @@ jobs:
         with:
           go-version-file: tpmsim/go.mod
           cache-dependency-path: '*/go.sum'
+      - name: Fetch the pinned simulator from this private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
+        run: go -C tpmaudit mod download github.com/dlski/tpmsim/tpmsim
       - run: make check-modules
       - run: make test
       - run: make example test-consumer
